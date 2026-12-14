@@ -195,3 +195,11 @@ staged behind visible scene geometry to avoid abruptly appearing in frame.
 The route tests exercise each complete sector twice with simulated touch
 input, once taking alternate branches. They do not measure physical-device
 FPS, heat or battery use.
+
+## Checkpoint V19.1 — In-level menu
+
+**Pause** now responds on touch-down, including when another finger is on the
+joystick. The pause screen offers the level selector in both the Original
+Field Record and all recovery sectors. **Main Menu** keeps the current run
+available under **Resume** until a different level is loaded or the player
+restarts. On desktop, press Escape or P; releasing pointer lock pauses too.

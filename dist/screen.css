@@ -154,8 +154,20 @@
 #renderStatus{font:600 .71rem/1.4 Arial;color:#cfdbe0;font-variant-numeric:tabular-nums}
 .plate p,.plate .hint,#state,#renderStatus,.plate label{text-shadow:0 1px 3px #000}
 .touch .debugHint{display:none}
-#menu{font-size:0}
-#menu::before{content:"";display:block;margin:auto;height:14px;width:5px;border-inline:3px solid currentColor}
+#menu{width:60px;display:grid;place-content:center;gap:5px;z-index:2;
+ font:800 10px/1 Arial,sans-serif;letter-spacing:.06em;touch-action:none}
+#menu::before{content:"";display:block;margin:auto;height:12px;width:5px;border-inline:3px solid currentColor}
+.readout{right:calc(var(--right) + 68px)}
+#objective{min-width:0;overflow-wrap:anywhere}
+.menuRow{display:flex;align-items:center;gap:8px;width:min(100%,326px)}
+.plate .menuRow button{flex:1;min-width:0;padding:0 5px;font-size:.72rem}
+#titleActions #continueGame[hidden]+#start{min-width:169px;flex:none;padding:0 15px}
+#switchLevel{width:min(100%,326px)}
+#end .menuRow #campaignMenu{color:#ffd2a2;border-color:#da935e}
+#end #endSummary{color:#fff1d8}
+#end .chapterRow select{cursor:pointer}
+#end .menuRow button:focus-visible{outline-offset:2px}
+#end:has(#campaignNext:not([hidden])) #switchLevel{display:none}
 @media(max-width:370px){
  .plate{padding-left:max(17px,var(--safe-l));padding-right:max(17px,var(--safe-r))}
  .plate .tag{font-size:.68rem;letter-spacing:.14em}
@@ -184,6 +196,14 @@
 @media(max-height:600px) and (max-width:549px){
  .touch #cover{gap:6px}
  .touch #cover h1{font-size:clamp(2.7rem,9vh,3.5rem)}
+}
+@media(max-height:515px) and (min-width:550px){
+ #end{gap:7px}
+ #end .menuRow button{font-size:.66rem;letter-spacing:.035em}
+ #end .chapterRow label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ #end .chapterRow select{font-size:.74rem}
+ #end .chapterRow button{padding:0 8px}
+ #end .tag{display:none}
 }
 @media(max-height:350px) and (min-width:550px){
  .touch #cover{gap:6px}

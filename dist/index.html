@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111921"><meta name="description" content="BLACKGLASS: White Silt. An original stormbound first-person campaign slice.">
-<meta name="white-silt-build" content="v19">
+<meta name="white-silt-build" content="v19.1">
 <title>BLACKGLASS / White Silt</title><link rel="stylesheet" href="./screen.css"></head><body>
 <main id="world" aria-label="White Silt game"><div id="film"></div><div id="fall"></div></main>
 <section id="hud" aria-label="Mission status" hidden>
@@ -17,17 +17,20 @@
   <div id="ammo" role="group" aria-label="Ammunition"><span id="rounds"></span><span id="capacity">/08</span></div>
 </div>
 <i id="reticle" aria-hidden="true"></i><span id="impact" role="alert"></span>
-<button id="menu" aria-label="Pause game">Ⅱ</button>
+<button id="menu" type="button" aria-label="Pause game and open menu" aria-controls="end" aria-keyshortcuts="Escape P" title="Pause · Esc / P">PAUSE</button>
 <button id="use" hidden></button>
 <div id="controls"><button id="stick" aria-label="Move"><i></i></button><button id="fire" aria-label="Fire or drag to aim"><i></i><span>FIRE</span></button></div>
 </section>
 <section id="cover" class="plate" aria-label="White Silt title">
-<div class="tag">BLACKGLASS <span>FIELD RECORD · 01 · V19</span></div>
+<div class="tag">BLACKGLASS <span>FIELD RECORD · 01 · V19.1</span></div>
 <h1>WHITE<br><em>SILT</em></h1>
 <p id="synopsis">The quarry alarms died in the storm. Reach the relay, restore the lift, and get the crew out.</p>
 <p id="chapterBadge" hidden></p>
 <div class="chapterRow"><label for="chapterSelect">Level</label><select id="chapterSelect"><option value="">Original Field Record</option></select><button id="chapterGo" type="button">LOAD</button></div>
-<button id="start" disabled>BEGIN MISSION</button>
+<div id="titleActions" class="menuRow">
+  <button id="continueGame" type="button" hidden>RESUME</button>
+  <button id="start" disabled>BEGIN MISSION</button>
+</div>
 <div id="startup">
   <output id="state" aria-live="polite" aria-atomic="true">Loading engine…</output>
   <progress id="load" aria-label="Scene preparation"></progress>
@@ -56,7 +59,24 @@
   <span id="lookNotice" role="status" hidden>Touch look applies to this session only.</span>
 </div>
 </section>
-<section id="end" class="plate" aria-label="Mission menu" hidden><div class="tag">BLACKGLASS <span>WHITE SILT</span></div><h2 id="endTitle"></h2><p id="endSummary"></p><button id="retry"></button><button id="campaignNext" hidden>NEXT SECTOR</button><button id="campaignMenu" class="muted" hidden>LEVEL SELECT</button><button id="reset" class="muted">RESTART MISSION</button><button id="mute" class="muted" aria-pressed="false">SOUND ON</button></section>
+<section id="end" class="plate" aria-label="Mission menu" hidden>
+ <div class="tag">BLACKGLASS <span>WHITE SILT</span></div>
+ <h2 id="endTitle"></h2><p id="endSummary"></p>
+ <div class="menuRow">
+   <button id="retry"></button>
+   <button id="campaignMenu" class="muted" type="button">MAIN MENU</button>
+ </div>
+ <button id="campaignNext" hidden>NEXT SECTOR</button>
+ <div class="chapterRow" id="switchLevel">
+   <label for="pauseSelect">Level</label>
+   <select id="pauseSelect" aria-label="Select a level"><option value="">Original Field Record</option></select>
+   <button id="pauseLoad" type="button">LOAD</button>
+ </div>
+ <div class="menuRow">
+   <button id="reset" class="muted">RESTART</button>
+   <button id="mute" class="muted" aria-pressed="false">SOUND ON</button>
+ </div>
+</section>
 <script defer src="./preflight.js"></script>
 <script id="engine" type="module" src="./main.js"></script>
 </body></html>

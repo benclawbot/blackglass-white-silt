@@ -31,15 +31,32 @@ function openChapter(id){
  page.hash='';
  window.location.assign(page.href);
 }
-for(const [i,level] of CAMPAIGN_LEVELS.entries()){
- const row=document.createElement('option');
- row.value=level.id;row.textContent=(i+1)+'. '+level.title;
- $('chapterSelect').append(row);
+for(const picker of [$('chapterSelect'),$('pauseSelect')]){
+ for(const [i,level] of CAMPAIGN_LEVELS.entries()){
+  const row=document.createElement('option');
+  row.value=level.id;row.textContent=(i+1)+'. '+level.title;
+  picker.append(row);
+ }
+ picker.value=chapter?.id||'';
 }
-$('chapterSelect').value=chapter?.id||'';
 $('chapterGo').addEventListener('click',()=>openChapter($('chapterSelect').value));
+$('pauseLoad').addEventListener('click',()=>openChapter($('pauseSelect').value));
 $('campaignNext').addEventListener('click',()=>openChapter(CAMPAIGN_LEVELS[chapterIndex+1]?.id));
-$('campaignMenu').addEventListener('click',()=>openChapter(''));
+// Return to the title without unloading the live scene. Only a deliberate
+// restart or level load should discard a paused run.
+$('campaignMenu').addEventListener('click',()=>{
+ const held=mode==='pause';
+ slate('title');
+ $('continueGame').hidden=!held;
+ text('start',held?'RESTART':'BEGIN MISSION');
+ $('chapterSelect').value=chapter?.id||'';
+ cover.scrollTop=0;
+ (held?$('continueGame'):$('chapterSelect')).focus?.({preventScroll:true});
+});
+$('continueGame').addEventListener('click',event=>{
+ if(!ready||mode!=='title'||$('continueGame').hidden)return;
+ cover.hidden=true;mode='pause';resume(event);
+});
 if(chapter){
  $('synopsis').textContent=chapter.brief;
  $('chapterBadge').hidden=false;
@@ -156,16 +173,18 @@ function slate(next){
  if(mode===next)return;
  mode=next;clearInput();renderBudget.reset();fx?.reset();document.exitPointerLock?.();hud.hidden=true;$('fall').style.opacity='0';
  soundscape.stop(next);
- if(next==='title'){cover.append($('visuals'));$('visuals').hidden=!ready;cover.hidden=false;end.hidden=true;return}
+ if(next==='title'){$('continueGame').hidden=true;cover.append($('visuals'));$('visuals').hidden=!ready;cover.hidden=false;end.hidden=true;return}
  end.append($('visuals'));
  cover.hidden=true;end.hidden=false;
  const c=mission.state;
  text('endTitle',next==='pause'?'PAUSED':next==='win'?(chapter?'SECTOR CLEAR':'LIFT AWAY'):'SIGNAL LOST');
- text('endSummary',next==='pause'?'The run is held.':next==='win'?(chapter?(chapter.ending||(chapterIndex===CAMPAIGN_LEVELS.length-1?'The final beacon is lit. The quarry crew is clear.':'All stations complete. The route is open to the next sector.')):'The last crew is clear of the basin.'):'Retry from the last completed section.');
+ text('endSummary',next==='pause'?(chapter?chapter.title:'Original Field Record'):next==='win'?(chapter?(chapter.ending||(chapterIndex===CAMPAIGN_LEVELS.length-1?'The final beacon is lit. The quarry crew is clear.':'All stations complete. The route is open to the next sector.')):'The last crew is clear of the basin.'):'Retry from the last completed section.');
  text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':'RETRY CHECKPOINT');
  $('reset').hidden=next==='win';
  $('campaignNext').hidden=!(chapter&&next==='win'&&chapterIndex+1<CAMPAIGN_LEVELS.length);
- $('campaignMenu').hidden=!chapter;
+ $('pauseSelect').value=chapter?.id||'';
+ end.scrollTop=0;
+ $('retry').focus?.({preventScroll:true});
 }
 function resume(event){if(mode==='pause'){graphics.resetMeter();mode='play';hud.hidden=false;end.hidden=true;soundscape.start();if(!mobile||event?.pointerType==="mouse")lockLook(event)}}
 function path(x,z,r=.24){
@@ -297,12 +316,18 @@ function update(ts){
 }
 document.addEventListener('keydown',e=>{
  if(mode==='play'&&['Space','ArrowLeft','ArrowUp','ArrowDown','ArrowRight'].includes(e.code))e.preventDefault();
- if(e.code==='Escape'&&mode==='play'){e.preventDefault();slate('pause');return}
+ if((e.code==='Escape'||e.code==='KeyP')&&mode==='play'){e.preventDefault();slate('pause');return}
  if(mode==='play'){input.keys.add(e.code);if(e.code==='KeyF'&&!e.repeat)input.fireEdge=.19}
 });
 document.addEventListener('keyup',e=>input.keys.delete(e.code));
 document.addEventListener('mousemove',e=>{if(mode==='play'&&document.pointerLockElement===canvasHost)aim(e.movementX,e.movementY)});
-document.addEventListener('pointerlockchange',()=>{if(mode==='play'&&!document.pointerLockElement)input.fire=false});
+// Some browsers consume Escape to unlock the mouse before delivering keydown.
+let hadLookLock=false;
+document.addEventListener('pointerlockchange',()=>{
+ const owned=document.pointerLockElement===canvasHost, lost=hadLookLock&&!owned;
+ hadLookLock=owned;
+ if(lost&&mode==='play')slate('pause');
+});
 canvasHost.addEventListener('pointerdown',e=>{
  if(mode!=='play')return;
  if(e.pointerType==='mouse'){
@@ -333,7 +358,22 @@ function released(e){
 window.addEventListener('pointerup',released);window.addEventListener('pointercancel',released);window.addEventListener('lostpointercapture',released);
 window.addEventListener('blur',clearInput);window.addEventListener('resize',zoomSize);
 document.addEventListener('visibilitychange',()=>{renderBudget.reset();edgeBudget?.reset()});
-$('start').addEventListener('click',event=>begin(false,event));$('menu').addEventListener('click',()=>slate('pause'));
+$('start').addEventListener('click',event=>{
+ const selected=$('chapterSelect').value;
+ if(selected!==(chapter?.id||''))return openChapter(selected);
+ begin(false,event);
+});
+// A second touch does not synthesize click while the joystick is held.
+// Pause on contact; the mode guard also absorbs a later compatibility click.
+function pauseGame(){
+ if(mode==='play')slate('pause');
+}
+$('menu').addEventListener('pointerdown',event=>{
+ if(event.pointerType!=='touch'&&event.pointerType!=='pen')return;
+ event.preventDefault();
+ pauseGame();
+});
+$('menu').addEventListener('click',pauseGame);
 $('mute').addEventListener('click',()=>{
  soundscape.setMuted(!soundscape.muted);
  $('mute').setAttribute('aria-pressed',String(soundscape.muted));

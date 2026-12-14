@@ -432,3 +432,37 @@ test('ten sector missions can be completed by two distinct touch routes',()=>{
     assert.equal(app.get().mission.state.cleared,0);
   }
 });
+
+test('menu: second touch pauses and title/resume preserves position, progress and input',()=>{
+  for(const chapter of [undefined,'relay','beacon']){
+    const app=run({touch:true,chapter}),{get,$,start,down,drag,step,up,click,wait}=app;
+    start();down('stick',7,72,680);drag(7,72,620);step(7);
+    const {x,z}=get().player,{elapsed,cleared}=get().mission.state;
+    down('menu',8,337,25);assert.equal(get().mode,'pause');
+    assert.equal(get().input.move,null);
+    assert.equal($('pauseSelect').value,chapter||'');
+    assert.equal($('pauseSelect').children.length,10); // Active levels plus the original in HTML.
+    assert.equal($('campaignMenu').hidden,false);
+    up(8);up(7);$('menu').emit('click');wait(.3);assert.equal(get().mode,'pause');
+    click('campaignMenu');wait(.3);assert.equal(get().mode,'title');
+    assert.equal($('cover').hidden,false);assert.equal($('continueGame').hidden,false);
+    assert.equal(get().mission.state.elapsed,elapsed);
+    click('continueGame');assert.equal(get().mode,'play');wait(.1);
+    assert.equal(get().player.x,x);assert.equal(get().player.z,z);
+    assert.equal(get().mission.state.cleared,cleared);assert.equal(get().input.move,null);
+    click('menu');assert.equal(get().mode,'pause');click('retry');assert.equal(get().mode,'play');
+  }
+});
+test('menu: pointer lock loss and P both open the original mission menu',()=>{
+ const {get,document,start,click,key,$}=run({touch:false});
+ start();document.exitPointerLock();assert.equal(get().mode,'pause');
+ click('retry');assert.equal(document.pointerLockElement.id,'world');
+ key('KeyP');assert.equal(get().mode,'pause');assert.equal($('campaignMenu').hidden,false);
+});
+test('menu: paused sector picker changes levels directly including the original',()=>{
+ const {window,$,start,click}=run({chapter:'relay'});let next;
+ window.location.assign=s=>{next=new URL(s)};
+ start();click('menu');$('pauseSelect').value='beacon';click('pauseLoad');
+ assert.equal(next.searchParams.get('chapter'),'beacon');
+ $('pauseSelect').value='';click('pauseLoad');assert.equal(next.searchParams.has('chapter'),false);
+});
