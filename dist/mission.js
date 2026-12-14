@@ -24,7 +24,7 @@ const clamp = (v,lo,hi) => Math.max(lo, Math.min(hi,v));
 
 export function createMission(open = null) {
   const s = {};
-  let radioTime, held, resetTime, living, halfFov=0.86;
+  let radioTime, held, resetTime, living, chargePaused, halfFov=0.86;
   const free = typeof open === 'function' ? open : () => true;
   function say(line, seconds=4) {
     s.caption = line;
@@ -184,9 +184,12 @@ export function createMission(open = null) {
       cleared:[0,3,9][id], total, elapsed:0
     });
     radioTime = held = resetTime = living = 0;
+    chargePaused = false;
     if (id) {
       checkpoint(id,STARTS[id]);
       if (id===2) s.wave = 3;
+      say(id===1 ? 'Back at the relay. Find the shelter breaker.' :
+                    'Power restored. Continue from the shelter to the lift.');
     } else {
       say('Lower shift is stranded. Clear the suits at the relay.');
       arrive(0,s.spawn);
@@ -221,11 +224,19 @@ export function createMission(open = null) {
       dt = 0;
     }
     if (s.stage === 'charge') {
-      if (dist(p,BREAKER) > DEFEND_RADIUS) return objective('Return to the breaker',BREAKER);
-      resetTime = Math.min(RESET,resetTime+dt);
+      if (dist(p,BREAKER) > DEFEND_RADIUS) {
+        if (!chargePaused) say(resetTime<RESET ?
+          'Timer paused. Step back inside the shelter to continue.' :
+          'Circuit ready. Return to the breaker.');
+        chargePaused = true;
+        return objective('Return to the breaker',BREAKER);
+      }
+      if (chargePaused && resetTime<RESET) say('Timer resumed. Stay close to the breaker.',2);
+      chargePaused = false;
+      resetTime = resetTime+dt >= RESET-1e-7 ? RESET : resetTime+dt;
       s.progress = resetTime/RESET;
-      if (RESET-resetTime > 1e-7)
-        return objective('Hold the shelter · '+Math.ceil(RESET-resetTime)+'s',BREAKER);
+      if (resetTime<RESET)
+        return objective('Hold the shelter · '+Math.ceil(RESET-resetTime-1e-7)+'s',BREAKER);
       if (living) return opposition('Clear the shelter',p);
       checkpoint(2,p);
     }
@@ -348,7 +359,7 @@ export function createMission(open = null) {
       s.hp = Math.max(0,s.hp-spec.damage);
       if (!s.hp) {
         s.screen = 'fail';
-        s.prompt = '';
+        s.prompt = '';s.progress=0;
         say('Signal lost.');
       }
     }

@@ -32,6 +32,12 @@ function routes(grid,destination){
 }
 
 const HOLD='hold',PASS='pass',EXIT='X',RADIUS=1.38;
+// Times at 30, 60 and 120 Hz often land a few ulps on either side of a
+// deadline. Do not show an extra second, miss an exact release or wait
+// another frame after a completed hold.
+const EPS=1e-7;
+const elapsedFraction=(elapsed,duration)=>elapsed+EPS>=duration?1:elapsed/duration;
+const secondsLeft=t=>Math.max(0,Math.ceil(t-EPS));
 const step=(kind,choices,hint='')=>({kind,choices,hint});
 const leave=()=>step('exit',EXIT,'Follow the arrows to the exit.');
 const instructions={
@@ -63,7 +69,41 @@ export function createCampaignMission(plan,{random=Math.random}={}){
  const steps=Object.hasOwn(instructions,plan.id)?instructions[plan.id]():
   [...items.map(m=>step(HOLD,m.symbol)),leave()];
  const s={}, done=new Set();
- let phase, stage, available, at, optionsKey, active, memo, memoUntil;
+ const signs=Object.values(byId);
+ // Bake the sightline before the first frame. The preview may look down a
+ // longer aisle; play should not ask for a 90° turn on the very first step.
+ // Among equally short paths favour a clear, straight opening. Keep the
+ // existing view when it already matches the arrow.
+ function entryHeading(m){
+  const table=m.routes, start=table.get(grid.key(origin.r,origin.c));
+  const headings=[[1,0],[-1,0],[0,1],[0,-1]].map(([dr,dc])=>{
+   let n=0, straight=0;
+   while(grid.walkable(origin.r+(n+1)*dr,origin.c+(n+1)*dc)){
+    n++;
+    const entry=table.get(grid.key(origin.r+n*dr,origin.c+n*dc));
+    if(straight===n-1&&entry?.steps===start.steps-n)straight++;
+   }
+   const leads=start.r===origin.r+dr&&start.c===origin.c+dc;
+   return {dr,dc,angle:Math.atan2(-dc,dr),straight,leads,score:Math.min(n,8)+(leads ? .5 : 0)};
+  }).sort((a,b)=>b.score-a.score);
+  const preview=headings[0];
+  if(preview.leads)return {heading:preview.angle,previewHeading:preview.angle};
+  const best=headings.reduce((top,e)=>e.straight>top.straight?e:top,preview);
+  for(let n=0;n<best.straight;n++){
+   const r=origin.r+n*best.dr,c=origin.c+n*best.dc;
+   const next=table.get(grid.key(r,c));next.r=r+best.dr;next.c=c+best.dc;
+  }
+  // Last Freight: frame the gap beside the crates, not a blank container
+  // door. The first waypoint stays within the forward-arrow cone.
+  let heading=best.angle;
+  if(plan.id==='freight'){
+   const r=origin.r+best.straight*best.dr,c=origin.c+best.straight*best.dc;
+   const turn=table.get(grid.key(r,c));
+   heading+=.31*Math.sign(best.dc*(turn.r-r)-best.dr*(turn.c-c));
+  }
+  return {heading,previewHeading:preview.angle};
+ }
+ let phase, stage, available, painted, at, inactiveRing, active, memo, memoUntil, legTime;
  let countdown, retryCount, cargo, missed, mustRelease, heating, pulseClock, earlyUntil;
  let stillOrigin, elapsedNear, earlierUse, archiveAnswer;
 
@@ -75,16 +115,15 @@ export function createCampaignMission(plan,{random=Math.random}={}){
   stillOrigin=null;mustRelease=earlierUse=false;earlyUntil=0;
   s.prompt='';s.progress=0;s.alignment=null;s.windowOpen=false;
  }
- function distance(p,m){
-  const [r,c]=grid.cell(p.x,p.z);
-  const route=m.routes.get(grid.key(r,c));
+ function distance(p,m,key=grid.key(...grid.cell(p.x,p.z))){
+  const route=m.routes.get(key);
   if(!route||!route.steps)return groundDistance(p,m);
-  return (route.steps-1)*SECTOR_SIZE+groundDistance(p,grid.point(route.r,route.c));
+  return (route.steps-1)*SECTOR_SIZE+groundDistance(p,route.next);
  }
  function transition(index,p,report=''){
   phase=index;stage=steps[phase];clearGesture();
   s.phase=s.checkpoint=s.cleared=index;s.action=stage.kind;
-  at=null;optionsKey='';active='';
+  at=null;active='';
   available=[...stage.choices].filter(k=>!done.has(k));
   if(!available.length)throw Error('No active destination');
   // Promote the nearest current choice; once a route is chosen it stays
@@ -92,7 +131,10 @@ export function createCampaignMission(plan,{random=Math.random}={}){
   if(!['lift','finale'].includes(stage.kind))
    available.sort((a,b)=>distance(p,byId[a])-distance(p,byId[b]));
   if(stage.kind==='race'){
-   countdown=Math.ceil(distance(p,byId[available[0]])/2.6)+6+retryCount*10;
+   // Recharge grants exactly ten extra seconds, even if the player
+   // re-enters from the opposite edge of the previous ring.
+   if(!retryCount)legTime=secondsLeft(distance(p,byId[available[0]])/2.6)+6;
+   countdown=legTime+retryCount*10;
   }else if(stage.kind==='lift'){
    countdown=40;
   }else if(stage.kind!=='recharge')countdown=0;
@@ -101,27 +143,40 @@ export function createCampaignMission(plan,{random=Math.random}={}){
   guide(p);
  }
  function guide(p){
-  const targetId=available.find(id=>groundDistance(p,byId[id])<=RADIUS)||available[0];
-  const m=byId[targetId],isNear=groundDistance(p,m)<=RADIUS;
-  if(active!==targetId||isNear!==Boolean(at)){
-   clearGesture();active=targetId;at=isNear?targetId:null;
+  const [r,c]=grid.cell(p.x,p.z),key=grid.key(r,c);
+  const tile=grid.rows[r]?.[c],near=byId[tile]&&groundDistance(p,byId[tile])<=RADIUS?tile:null;
+  const inside=near&&available.includes(near)?near:null;
+  // Guide free-order objectives along the player's chosen branch. A full
+  // tile of hysteresis keeps a tie or small movement from flipping the HUD.
+  // The exit and cage remain primary over their optional detours.
+  let targetId=inside||available[0];
+  if(!inside&&available.length>1&&stage.kind!=='lift'&&stage.kind!=='finale'){
+   if(active&&available.includes(active))targetId=active;
+   let best=distance(p,byId[targetId],key);
+   for(const id of available){
+    if(id===targetId)continue;
+    const value=distance(p,byId[id],key);
+    if(value+SECTOR_SIZE<best){best=value;targetId=id;}
+   }
   }
-  const key=active+available.join('');
-  if(key!==optionsKey){
-   optionsKey=key;
+  const m=byId[targetId];
+  if(active!==targetId||at!==inside)clearGesture();
+  at=inside;
+  if(active!==targetId||painted!==available){
+   active=targetId;painted=available;
    const paint={};
    for(const id of Object.keys(byId))paint[id]=id===active?'active':
     available.includes(id)?'available':done.has(id)?'done':'locked';
    s.stationStates=paint;
   }
-  const [r,c]=grid.cell(p.x,p.z);
-  const route=m.routes.get(grid.key(r,c));
+  const route=m.routes.get(key);
   s.stationId=targetId;
   if(s.station?.x!==m.x||s.station?.z!==m.z)s.station={x:m.x,z:m.z};
-  s.target=route?.steps?grid.point(route.r,route.c):s.station;
+  s.target=route?.steps?route.next:s.station;
   s.routeDistance=groundDistance(p,s.target)+Math.max(0,(route?.steps??0)-1)*SECTOR_SIZE;
   s.objective=m.label;
   s.caption=s.elapsed<memoUntil?memo:stage.hint;
+  inactiveRing=inside?null:near;
   s.prompt='';s.progress=0;
   return m;
  }
@@ -140,25 +195,17 @@ export function createCampaignMission(plan,{random=Math.random}={}){
   Object.assign(s,{phaseCount:steps.length,stage:'sector',screen:'',actors:[],shots:[],
     hp:100,maxHp:100,elapsed:0,total:steps.length-1,ending:'',carrying:'',bonus:false});
   transition(0,origin,plan.brief||'Follow the marker.');
-  const first=byId[s.stationId].routes.get(grid.key(origin.r,origin.c));
-  // Prefer a long opening vista; choose the first destination on ties.
-  const headings=[[1,0],[-1,0],[0,1],[0,-1]].map(([dr,dc])=>{
-   let n=0;
-   while(grid.walkable(origin.r+(n+1)*dr,origin.c+(n+1)*dc))n++;
-   const leads=first?.r===origin.r+dr&&first?.c===origin.c+dc;
-   return {angle:Math.atan2(-dc,dr),score:Math.min(n,8)+(leads ? .5 : 0)};
-  }).sort((a,b)=>b.score-a.score);
-  s.spawn={x:0,z:6,heading:headings[0].angle};
+  s.spawn={x:0,z:6,...opening};
   return s;
  }
  function hold(dt,use,verb,seconds=.85){
   s.prompt='HOLD · '+verb;
   elapsedNear=use?elapsedNear+dt:0;
-  s.progress=Math.min(1,elapsedNear/seconds);
-  return elapsedNear+1e-7>=seconds;
+  s.progress=elapsedFraction(elapsedNear,seconds);
+  return s.progress===1;
  }
  function tick(dt,p,use=false){
-  if(s.screen)return s;
+  if(s.screen||!Number.isFinite(dt)||dt<0||!Number.isFinite(p?.x)||!Number.isFinite(p?.z))return s;
   s.elapsed+=dt;
   const m=guide(p);
   const pressed=use&&!earlierUse, released=!use&&earlierUse;
@@ -174,8 +221,8 @@ export function createCampaignMission(plan,{random=Math.random}={}){
     if(at&&hold(dt,use,m.verb))advance(m,p);
     break;
    case 'race':{
-    countdown=Math.max(0,countdown-dt);s.remaining=countdown;
-    s.objective=m.label+' · '+Math.ceil(countdown)+'s';
+    countdown=countdown>dt+EPS?countdown-dt:0;s.remaining=countdown;
+    s.objective=m.label+' · '+secondsLeft(countdown)+'s';
     s.caption='Run through the lit ring. No button needed.';
     if(at){advance(m,p);break;}
     if(!countdown){
@@ -185,6 +232,7 @@ export function createCampaignMission(plan,{random=Math.random}={}){
      available=[retryAt];s.action=stage.kind;clearGesture();
      note('The water caught up. Recharge for 10 extra seconds.');
      guide(p);
+     s.objective='Recharge · '+byId[retryAt].label;
     }
     break;
    }
@@ -194,17 +242,22 @@ export function createCampaignMission(plan,{random=Math.random}={}){
     break;
    case 'heat':{
     if(!at){if(s.elapsed>=memoUntil)s.caption='Hold and release between 50% and 85%.';break;}
-    if(mustRelease){s.prompt='LET GO';s.caption='Too hot. Let go and try again.';if(!use)mustRelease=false;break;}
+    if(mustRelease&&use){s.prompt='LET GO';s.caption='Too hot. Let go and try again.';break;}
+    const readyAgain=mustRelease;
+    mustRelease=false;
     const assisted=missed>=2;
     if(use)heating+=dt;
-    const amount=heating/2.8, inBand=amount>=.5&&amount<=.85;
+    const raw=heating/2.8;
+    const amount=Math.abs(raw-.5)<EPS ? .5:Math.abs(raw-.85)<EPS ? .85:raw;
+    const inBand=amount>=.5&&amount<=.85;
     s.progress=Math.min(1,amount);
     s.caption=assisted?'Assisted heat: hold to 50%.':inBand?'Release now to lock the heat.':'Let go between 50% and 85%.';
     s.prompt=inBand?'RELEASE':'HOLD · Heat';
     if((released&&inBand)||(assisted&&amount>=.5)){advance(m,p);break;}
-    if(amount>.85||released){
+    if(amount>.85||(released&&!readyAgain)){
      missed++;mustRelease=use;heating=0;s.progress=0;
-     if(released)earlyUntil=s.elapsed+1.5;
+     if(use){s.prompt='LET GO';s.caption='Too hot. Let go and try again.';}
+     else earlyUntil=s.elapsed+1.5;
     }
     if(s.elapsed<earlyUntil&&!use&&!assisted)s.caption='Too soon. Hold to at least 50%.';
     break;
@@ -212,12 +265,12 @@ export function createCampaignMission(plan,{random=Math.random}={}){
    case 'align':{
     if(!at){if(s.elapsed>=memoUntil)s.caption='Enter the mirror ring. Drag to find the signal.';break;}
     const angle=phase===0?Math.PI/2:-Math.PI/2;
-    const delta=orientationDelta(angle,p.heading??0);
+    const delta=orientationDelta(angle,Number.isFinite(p.heading)?p.heading:0);
     s.alignment=delta;s.routeDistance=0;
     s.target={x:p.x-2*Math.sin(angle),z:p.z-2*Math.cos(angle)};
     const aligned=Math.abs(delta)<.22;
     elapsedNear=aligned?elapsedNear+dt:0;
-    s.progress=Math.min(1,elapsedNear/1.15);
+    s.progress=elapsedFraction(elapsedNear,1.15);
     s.caption=aligned?'Reflection aligned. Stay still.':('Drag '+(delta>0?'left':'right')+' to align · '+Math.round(Math.abs(delta)*180/Math.PI)+'°');
     s.objective=aligned?'Lock · '+Math.floor(s.progress*100)+'%':'Find the reflection';
     if(s.progress===1)advance(m,p);
@@ -236,13 +289,18 @@ export function createCampaignMission(plan,{random=Math.random}={}){
     break;
    case 'pulse':{
     if(!at){if(s.elapsed>=memoUntil)s.caption='Enter a rotor ring to catch its pulse.';break;}
-    pulseClock+=dt;
-    const period=2.5-.2*phase, left=period-pulseClock%period;
-    s.windowOpen=left<=.85;
-    s.prompt=use?'HOLD · Assist':s.windowOpen?'TAP · NOW':'WAIT · '+(left-.85).toFixed(1)+'s';
+    const wasOpen=s.windowOpen;
+    const period=2.5-.2*phase;
+    pulseClock=(pulseClock+dt)%period;
+    if(period-pulseClock<EPS)pulseClock=0;
+    const left=period-pulseClock;
+    s.windowOpen=left<=.85+EPS;
+    s.prompt=use?'HOLD · Assist':s.windowOpen?'TAP · NOW':'WAIT · '+(Math.ceil((left-.85-EPS)*10)/10).toFixed(1)+'s';
     s.caption=use?'Keep holding to finish automatically.':'Tap on NOW, or hold for 4 seconds to sync.';
-    elapsedNear=use?elapsedNear+dt:0;s.progress=Math.min(1,elapsedNear/4);
-    if((pressed&&s.windowOpen)||s.progress===1)advance(m,p);
+    elapsedNear=use?elapsedNear+dt:0;s.progress=elapsedFraction(elapsedNear,4);
+    // A press made against the last displayed NOW still counts when the
+    // simulation samples it just after the window rolled over.
+    if((pressed&&(s.windowOpen||(wasOpen&&dt<=.1)))||s.progress===1)advance(m,p);
     break;
    }
    case 'still':{
@@ -250,7 +308,7 @@ export function createCampaignMission(plan,{random=Math.random}={}){
     if(!stillOrigin||groundDistance(p,stillOrigin)>.12){
      stillOrigin={x:p.x,z:p.z};elapsedNear=0;
     }else elapsedNear+=dt;
-    s.progress=Math.min(1,elapsedNear/2.5);
+    s.progress=elapsedFraction(elapsedNear,2.5);
     s.caption='Release the stick. Motion restarts this reading.';
     s.objective='Settling · '+Math.floor(s.progress*100)+'%';
     if(s.progress===1)advance(m,p,phase===1?'Two readings in. The lift route is safe.':m.done);
@@ -261,19 +319,24 @@ export function createCampaignMission(plan,{random=Math.random}={}){
     s.objective=at?m.label:'Find missing badge';
     s.caption='Shift: 04, 07, 09. Gate: 07, '+present+'. Report at 02 Vale (04) or 03 Lin (09).';
     if(available.length===1)s.caption='That worker checked out. Report at the other desk.';
-    else if(!at)s.caption+=' Arrow: desk 0'+active+'.';
+    else if(!at)s.caption+=' Arrow: 0'+active+'.';
     if(at&&hold(dt,use,m.label,.7)){
      if(m.symbol===archiveAnswer)advance(m,p,m.done);
-     else{available=available.filter(k=>k!==m.symbol);clearGesture();guide(p);}
+     else{available=available.filter(k=>k!==m.symbol);clearGesture();guide(p);
+      s.caption='That worker checked out. Report at the other desk.';}
     }
     break;
    }
    case 'lift':{
-    countdown=Math.max(0,countdown-dt);s.remaining=countdown;
-    if(!countdown&&available.length>1){available=['3'];guide(p);}
+    countdown=countdown>dt+EPS?countdown-dt:0;s.remaining=countdown;
+    if(!countdown&&available.length>1){
+     available=['3'];guide(p);
+     note('The cage has arrived. Enter the upper ring.');s.caption=memo;
+    }
     if(countdown){
-     s.objective='Cage · '+Math.ceil(countdown)+'s';
-     s.caption='Wait at 03, or take the west path to 02 for a faster ride.';
+     s.objective='Cage · '+secondsLeft(countdown)+'s';
+     s.caption=at==='3'?'At the gate. Wait here for the cage.':
+      at==='2'?'Hold Boost to bring the cage up now.':'Wait at 03, or take the west path to 02 for a faster ride.';
      if(at==='2'&&hold(dt,use,'Boost',.7)){
       countdown=s.remaining=0;done.add('2');s.bonus=true;
       available=['3'];note('Fast winch engaged. Meet the cage at 03.');guide(p);
@@ -294,12 +357,28 @@ export function createCampaignMission(plan,{random=Math.random}={}){
      note('All three beams are lit. Meet everyone at the hub.');guide(p);
     }else{
      s.objective=at?m.label:'Return to hub';
-     s.caption=s.bonus?'All three beacons lit. Bring everyone home.':'Enter the hub now or light the last beacon for the dawn ending.';
+     s.caption=s.bonus?'All three beacons lit. Bring everyone home.':
+      'Enter the hub or light the '+byId[available[1]].label.toLowerCase()+' first for the dawn ending.';
     }
     break;
   }
+  // Visiting an inactive ring used to give no feedback, even at a locked
+  // exit. Keep puzzle clues visible and never override a live use prompt.
+  if(!s.screen&&!at&&inactiveRing&&stage.kind!=='deduce'&&
+     (inactiveRing===EXIT||s.elapsed>=memoUntil||!s.caption)){
+   const status=s.stationStates[inactiveRing];
+   const here=inactiveRing===EXIT?'Exit':'Ring 0'+inactiveRing;
+   const next=s.stationId===EXIT?'the exit':'0'+s.stationId+' · '+byId[s.stationId].label;
+   s.caption=here+(status==='done'?' complete. ':' locked. ')+'Go to '+next+'.';
+  }
   return s;
  }
+ const initial=[...steps[0].choices].map(id=>byId[id]);
+ const startKey=grid.key(origin.r,origin.c);
+ if(signs.some(m=>!m.routes.has(startKey)))throw Error('Unreachable sector marker');
+ const first=initial.sort((a,b)=>a.routes.get(startKey).steps-b.routes.get(startKey).steps)[0];
+ const opening=entryHeading(first);
+ for(const sign of signs)for(const route of sign.routes.values())route.next=grid.point(route.r,route.c);
  restart();
  return {state:s,restart,tick,hit:()=>false};
 }

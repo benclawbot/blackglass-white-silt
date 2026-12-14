@@ -524,3 +524,83 @@ test('paused phone retains a frame until resize, settings change or resume',()=>
  a.click('retry');a.step(2);
  assert.equal(a.get().mode,'play');assert.equal(r.renders,held+7);
 });
+
+// V26: exercise the real entry point rather than a second copy of the UI logic.
+test('interruptions freeze the run and P resumes only deliberately; settings return to pause',()=>{
+ const a=run({chapter:'relay'}),{get,document,window,$,start,click,down,drag,wait,key}=a;
+ start();down('stick',1,80,715);drag(1,80,665);wait(.2);
+ const state=get().mission.state,elapsed=state.elapsed,z=get().player.z;
+ document.hidden=true;document.emit('visibilitychange');wait(.2);
+ assert.equal(get().mode,'pause');assert.equal(get().input.move,null);
+ assert.equal(state.elapsed,elapsed);assert.equal(get().player.z,z);
+ click('retry');assert.equal(get().mode,'pause');
+ document.hidden=false;document.emit('visibilitychange');assert.equal(get().mode,'pause');
+ click('optionsToggle');assert.equal($('runBrief').hidden,true);
+ assert.equal($('optionsToggle')['aria-expanded'],'true');
+ key('Escape');assert.equal($('runBrief').hidden,false);
+ assert.equal($('optionsToggle')['aria-expanded'],'false');
+ document.emit('keydown',{code:'KeyP',repeat:true});assert.equal(get().mode,'pause');
+ key('KeyP');assert.equal(get().mode,'play');
+ window.emit('pagehide');assert.equal(get().mode,'pause');
+ assert.match($('runDetail').textContent,/Section 1 .*West mast/);
+});
+test('sound preference survives a page change; blocked storage is nonfatal and reduced motion is explained',()=>{
+ const prefs=new Map(),storage={getItem:k=>prefs.get(k)??null,setItem:(k,v)=>prefs.set(k,v)};
+ const first=run({chapter:'pumps',storage});first.click('mute');
+ assert.equal(first.$('mute')['aria-pressed'],'true');
+ const a=run({chapter:'relay',storage,quiet:true});assert.equal(a.$('mute').textContent,'SOUND OFF');
+ a.click('optionsToggle');a.click('bodycam');
+ assert.equal(a.$('bodycamStrength').disabled,true);assert.equal(a.$('cameraNotice').hidden,false);
+ assert.match(a.$('cameraNotice').textContent,/Reduced motion/);
+ const blocked=run({chapter:'relay',storage:{getItem(){throw Error('off')},setItem(){throw Error('off')}}});
+ blocked.click('mute');assert.equal(blocked.$('mute').textContent,'SOUND OFF');
+ assert.equal(blocked.$('saveNotice').hidden,false);
+});
+test('chapter preview tracks selection, marks only real completed sectors, and warns before abandoning a paused run',()=>{
+ const app=run({chapter:'relay',storage:{getItem:k=>k.endsWith('completed:1')?'["kilns","bad","kilns"]':null}});
+ const {$,click,start}=app;
+ assert.match($('chapterSelect').children[2].textContent,/✓ 3. Kiln Row/);
+ start();click('menu');$('pauseSelect').value='kilns';$('pauseSelect').emit('change');
+ assert.equal($('switchNotice').hidden,false);
+ click('campaignMenu');$('chapterSelect').value='kilns';$('chapterSelect').emit('change');
+ assert.equal($('chapterGo').hidden,false);assert.equal($('start').hidden,true);
+ assert.match($('chapterBadge').textContent,/Cleared.*ends your current run/);
+ assert.match($('synopsis').textContent,/furnace/i);
+ click('continueGame');assert.equal(app.get().mode,'play');
+ click('menu');click('campaignMenu');assert.equal($('chapterSelect').value,'relay');
+ assert.equal($('chapterGo').hidden,true);assert.equal($('start').hidden,false);
+});
+test('context action taps survive a low-FPS interval, cancel is discarded and replay clears stale prompts',()=>{
+ const {start,get,$,click,step,down,up,key}=run({chapter:'turbine',hz:24});
+ start();
+ const s=get().mission,original=s.tick,uses=[];
+ s.tick=(dt,p,use)=>{uses.push(use);return original(dt,p,use)};
+ $('use').hidden=false;down('use',5);up(5);step(2);
+ assert.deepEqual(uses,[true,false]);
+ $('use').hidden=false;down('use',6);up(6,'touch','pointercancel');step();
+ assert.equal(uses[2],false);
+ key('KeyE');key('KeyE',false);step(2);assert.deepEqual(uses.slice(-2),[true,false]);
+ $('use').hidden=false;$('reticle').classList.add('hit');click('menu');click('reset');
+ assert.equal($('use').hidden,true);assert.equal($('reticle').classList.contains('hit'),false);
+});
+test('second contacts cannot steal a held touch pad; a mouse chord release does not latch input',()=>{
+ const {start,get,down,drag,up,window}=run({chapter:'relay'});
+ start();down('stick',9,70,720);drag(9,70,682);down('stick',10,72,719);up(10);
+ assert.equal(get().input.move.id,9);assert(get().input.my<0);up(9);
+ down('fire',7);down('fire',8);up(8);assert.equal(get().input.shoot.id,7);up(7);
+ down('world',1,115,230,'mouse');assert.equal(get().input.fire,true);
+ window.emit('mouseup',{button:0,buttons:2});assert.equal(get().input.fire,false);
+});
+test('the release after a pause touch cannot click through onto menu controls; a second tap is never suppressed',()=>{
+ const {document,start,down,get}=run({chapter:'relay',width:568,height:320});
+ start();
+ down('menu',4,523,30);assert.equal(get().mode,'pause');
+ let stopped=0;
+ const ghost={clientX:523,clientY:30,detail:1,stopPropagation(){stopped++}};
+ document.emit('click',ghost);assert.equal(stopped,1);
+ document.emit('pointerdown',{pointerId:5});document.emit('click',ghost);assert.equal(stopped,1);
+ for(const input of [{...ghost,detail:0},{...ghost,detail:undefined},{...ghost,clientX:30}]){
+  document.emit('keydown',{code:'KeyP'});assert.equal(get().mode,'play');
+  down('menu',8,523,30);document.emit('click',input);assert.equal(stopped,1);
+ }
+});

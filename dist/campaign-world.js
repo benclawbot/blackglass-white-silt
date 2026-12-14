@@ -1,6 +1,7 @@
 // WHITE SILT • The outer works. Layout coordinates are shared with navigation;
 // no centerline bounds, invisible dividers or random obstacles in the streets.
 // Original geometry and signage. Bundled surface resources: assets/terrain/CREDITS.md.
+import { worksAtlas } from './works-patina.js';
 import { dressing } from './ground-dressing.js';
 import { visibleContact } from './visible_contact.js';
 
@@ -107,10 +108,23 @@ function groundStyle(theme){
     case 'archive': return `
       vec2 tile=yardPos*1.26;
       float check=mod(floor(tile.x)+floor(tile.y),2.);
+      float shade=fract(dot(floor(tile),vec2(.641,.819)));
       vec2 ff=abs(fract(tile)-.5);
-      float seam=smoothstep(.47,.5,max(ff.x,ff.y));
-      diffuseColor.rgb=mix(vec3(.11,.056,.034),vec3(.49,.35,.22),check)*(.68+.40*grain.g-.31*seam);
-      ice=0.;puddle=.84;
+      float gap=max(ff.x,ff.y);
+      float wear=smoothstep(.32,.77,.46*grain.r+.53*frost.g+.58*bed.r-.51*stone+.17*lightField.b);
+      float seam=smoothstep(.458,.497,gap+(.5-grain.g)*.043);
+      // Inlaid runners, oxidised edges and wax rubbed away by wheeled carts.
+      vec2 course=abs(fract((yardPos-vec2(0.,6.))/3.4)-.5);
+      float line=abs(course.x-.278);
+      float inlay=1.-smoothstep(.004,.013,line);
+      float tread=1.-smoothstep(.013,.056,line);
+      vec3 marble=mix(vec3(.075,.052,.045),vec3(.34,.295,.226),check);
+      marble*=.63+.47*grain.g+.28*shade-.37*seam;
+      marble=mix(marble,vec3(.14,.109,.082),.66*wear);
+      marble=mix(marble,vec3(.39,.213,.067),inlay*grain.r);
+      diffuseColor.rgb=marble*(1.-.28*tread);
+      ice=0.;puddle=clamp(.98-.59*wear+.18*shade-.11*seam,0.,1.);
+
     `;
     case 'lift': return `
       vec2 s=abs(fract((yardPos-vec2(0.,6.))/3.4)-.5);
@@ -161,18 +175,43 @@ function wallStyle(theme){
     case 'pumps': return `
       vec2 f=abs(fract(vMapUv*14.)-.5);
       diffuseColor.rgb*=1.8-.75*smoothstep(.43,.5,max(f.x,f.y));
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.018,.26,.36),1.-smoothstep(.21,.41,face.y+scale.r*.15));
+      float scum=1.-smoothstep(.23,.6,face.y+scale.r*.23);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.018,.26,.36),scum);
+      float band=1.-smoothstep(.04,.06,abs(face.y-1.03));
+      float notch=step(fract(face.y*6.),.16)*step(fract(vMapUv.x*3.),.13);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.85,.72,.46),(.52*notch+.27*band)*scale.r);
+    `;
+    case 'relay': case 'beacon': case 'turbine':return `
+      // Board-end fissures and pooled rime under open skies.
+      float lap=abs(fract(vMapUv.x*9.83+.023*scale.r)-.5);
+      diffuseColor.rgb*=.71+.59*scale.g-.41*smoothstep(.42,.49,lap);
+      float frost=clamp(face.y+${theme==='turbine'?'-.81':theme==='beacon'?'-.88':'-1.03'}+.31*scale.r,0.,.39);
+      diffuseColor.rgb+=vec3(.42,.47,.49)*frost;
     `;
     case 'glass': return `
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.05,.14,.08)*(.62+1.17*scale.g),smoothstep(.4,.84,face.y));
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.1,.18,.12)*(.62+1.17*scale.g),smoothstep(.4,.84,face.y));
+      float pot=abs(fract(vMapUv.x*3.)-.5);
+      diffuseColor.rgb*=.9+.3*scale.g-.40*smoothstep(.41,.46,pot);
     `;
     case 'reservoir': return `
       diffuseColor.rgb=vec3(.048,.249,.4)*(.65+.65*scale.g+.51*scale.r);
-      diffuseColor.rgb+=vec3(.12,.35,.46)*pow(smoothstep(.73,.91,scale.g),2.);
+      vec2 ledge=vMapUv*vec2(3.2,5.7);
+      float vein=abs(fract(ledge.y+.68*ledge.x+.22*scale.g+.12*concrete.r)-.5);
+      float fault=(1.-smoothstep(.009,.027,vein))*smoothstep(.42,.68,scale.r);
+      diffuseColor.rgb+=vec3(.18,.39,.49)*(pow(smoothstep(.66,.9,scale.g),2.)+.65*fault);
+      diffuseColor.rgb*=.77+.48*scale.b;
     `;
     case 'lift': return `
       vec2 grid=mod((vMapUv.x+vec2(1.,-1.)*vMapUv.y)*16.,1.);
-      diffuseColor.rgb*=.18+.55*smoothstep(.87,.95,max(grid.x,grid.y));
+      // Oxidised diamond plate with ribbed safety edges and captive bolts.
+      float flange=max(grid.x,grid.y);
+      diffuseColor.rgb*=.53+.65*smoothstep(.83,.94,flange);
+      vec2 stock=abs(fract(vec2(vMapUv.x*3.94,face.y*2.))-.5);
+      float stud=1.-smoothstep(.046,.083,length(stock-vec2(.37)));
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.32,.30,.24),stud);
+      float caution=step(.51,fract((vMapUv.x*2.8-face.y*.6)*5.));
+      float rail=1.-smoothstep(.046,.063,abs(face.y-.34));
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.51,.24,.045),rail*caution);
     `;
     default:return '';
   }
@@ -244,21 +283,34 @@ function fieldMap(T,rows,height,theme,{cx,cz,w:span,h:depth}){
   return t;
 }
 
-function makeFloor(T,ground,size,palette,maps){
+function makeFloor(T,ground,size,palette,maps,rows){
   const {w,h,cx,cz}=size;
-  const geo=new T.PlaneGeometry(w,h,Math.round(w/CELL)*4,Math.round(h/CELL)*4);
+  // A level floor needs no sub-tiles. Retain the complete outdoor grade
+  // and its smooth normals; trim only the triangles under opaque slabs.
+  const split=interior(maps.theme)?1:4;
+  const nx=rows[0].length*split,ny=rows.length*split;
+  const geo=new T.PlaneGeometry(w,h,nx,ny);
   geo.rotateX(-Math.PI/2).translate(cx,0,cz);
   const p=geo.attributes.position;
   for(let i=0;i<p.count;i++)p.setY(i,ground(p.getX(i),p.getZ(i)));
   geo.computeVertexNormals();
+  const openIndices=[];
+  for(let j=0;j<ny;j++){
+    const line=rows[rows.length-1-Math.floor(j/split)];
+    for(let i=0;i<nx;i++)if(passable(line[Math.floor(i/split)])){
+      const at=(j*nx+i)*6;
+      for(let k=0;k<6;k++)openIndices.push(geo.index.array[at+k]);
+    }
+  }
+  geo.setIndex(openIndices);
   const mat=new T.MeshStandardMaterial({map:maps.mud,normalMap:maps.ruts,
     normalScale:new T.Vector2(.64,.64),roughness:.83});
   mat.customProgramCacheKey=()=> 'silt-yard-floor-v2-'+maps.theme;
   mat.onBeforeCompile=s=>{
-    Object.assign(s.uniforms,{yardTime:maps.clock,yardLight:{value:maps.field},yardWeather:{value:maps.grit},yardSnow:{value:palette[5]},yardShift:{value:maps.offset}});
+    Object.assign(s.uniforms,{yardTime:maps.clock,yardProjection:{value:maps.worldUV},yardLight:{value:maps.field},yardWeather:{value:maps.grit},yardSnow:{value:palette[5]},yardShift:{value:maps.offset}});
     s.vertexShader='varying vec2 yardUV; varying vec2 yardPos;\n'+s.vertexShader.replace(
       '#include <uv_vertex>','#include <uv_vertex>\nyardUV=uv; yardPos=position.xz; vMapUv=yardPos*.283;vNormalMapUv=vMapUv;');
-    s.fragmentShader='varying vec2 yardUV;varying vec2 yardPos;uniform vec2 yardShift; uniform float yardSnow,yardTime;uniform sampler2D yardLight,yardWeather;\n'+s.fragmentShader
+    s.fragmentShader='varying vec2 yardUV;varying vec2 yardPos;uniform vec4 yardProjection; uniform vec2 yardShift; uniform float yardSnow,yardTime;uniform sampler2D yardLight,yardWeather;\n'+s.fragmentShader
       .replace('#include <color_fragment>',`
         vec4 lightField=texture2D(yardLight,yardUV);
         vec2 driftUV=mat2(.81,.5864,-.5864,.81)*(yardPos+yardShift);
@@ -300,7 +352,16 @@ function makeFloor(T,ground,size,palette,maps){
           pumps:'outgoingLight+=lightField.a*vec3(.058,.225,.27)*(.22+.78*glint);',
           kilns:'outgoingLight+=lightField.a*vec3(.22,.052,.01)*(.50+.5*grain.g);',
           glass:'outgoingLight+=lightField.a*vec3(.23,.23,.173)*(.24+.76*grain.g);',
-          archive:'outgoingLight+=lightField.a*vec3(.32,.18,.071)*(.30+.70*grain.r);',
+          archive:`
+            // Trace a virtual, mirrored lamp plane; sample only the fixtures
+            // that actually exist. No second camera or reflection buffer.
+            vec2 reflection=yardPos+(yardPos-cameraPosition.xz)*4.37/max(.38,cameraPosition.y);
+            vec2 uvMirror=(reflection+vec2(grain.r-.5,bed.g-.5)*.66)*yardProjection.xy+yardProjection.zw;
+            float visible=step(0.,min(uvMirror.x,uvMirror.y))*step(max(uvMirror.x,uvMirror.y),1.);
+            float lamps=texture2D(yardLight,uvMirror).a*visible;
+            outgoingLight+=vec3(.92,.58,.265)*(.18*lightField.a*(.28+.72*grain.r)+
+              pow(lamps,6.)*puddle*(.08+.80*glint)*(.35+grain.g));
+          `,
           lift:'outgoingLight+=lightField.a*vec3(.25,.103,.02)*(.31+.69*grain.r);'
         })[maps.theme]||''}
         outgoingLight*=lightField.r;
@@ -313,19 +374,28 @@ function makeFloor(T,ground,size,palette,maps){
 }
 
 function weathered(T,maps,metal){
+  const archive=maps.theme==='archive',printed=!metal&&maps.panels;
   const mat=new T.MeshStandardMaterial({map:maps.wall,normalMap:maps.relief,
     normalScale:new T.Vector2(metal?.17:.57,metal?.17:.57),roughness:metal?.42:.86,metalness:metal?.31:0});
   mat.customProgramCacheKey=()=>(metal?'yard-enamel-':'yard-surface-')+maps.theme;
   mat.onBeforeCompile=s=>{
+    if(printed)s.uniforms.records={value:maps.panels};
     s.uniforms.chips={value:maps.grit};
     s.uniforms.paint={value:metal?1:0};
     s.uniforms.floorLight={value:maps.field};
     s.uniforms.worldUV={value:maps.worldUV};
-    s.vertexShader='uniform sampler2D floorLight; uniform vec4 worldUV; varying vec2 spill; varying vec3 face; varying float upFace;\n'+s.vertexShader
+    s.vertexShader='varying vec2 fileUv; varying vec2 lampUV; uniform sampler2D floorLight; uniform vec4 worldUV; varying vec2 spill; varying vec3 face; varying float upFace;\n'+s.vertexShader
       .replace('#include <uv_vertex>',`#include <uv_vertex>
         face=(instanceMatrix*vec4(position,1.)).xyz;
         vec3 N=normalize(mat3(instanceMatrix)*normal);
         upFace=N.y;
+        ${printed?`
+          // Project hardware locally, independently of the tiled roughness.
+          float code=floor(4.*fract(dot(instanceMatrix[3].xz,vec2(.179,.343))+dot(N.xz,vec2(.18,.39))));
+          vec2 tile=vec2(mod(code,2.),floor(code*.5));
+          fileUv=.5*(tile+vec2(uv.x,${archive?'0.':'uv.y'}));
+        `:''}
+        ${archive?'lampUV=(face.xz+1.7*N.xz)*worldUV.xy+worldUV.zw;':''}
         // One vertex fetch, not another full-screen material sample. Move
         // outward to avoid sampling a wall's own dark footprint.
         spill=texture2D(floorLight,(face.xz+.79*N.xz)*worldUV.xy+worldUV.zw).ga;
@@ -333,14 +403,26 @@ function weathered(T,maps,metal){
         vMapUv=panel*vec2(.30,.28);
         vNormalMapUv=vMapUv;
       `);
-    s.fragmentShader='varying vec2 spill; varying vec3 face; varying float upFace; uniform sampler2D chips;uniform float paint;\n'+s.fragmentShader
+    s.fragmentShader='varying vec2 fileUv; varying vec2 lampUV; uniform sampler2D records,floorLight; varying vec2 spill; varying vec3 face; varying float upFace; uniform sampler2D chips;uniform float paint;\n'+s.fragmentShader
       .replace('#include <color_fragment>',`
         vec3 scale=texture2D(chips,vMapUv*vec2(1.7,.52)).rgb;
         vec3 concrete=diffuseColor.rgb;
         float grit=smoothstep(.51,.71,scale.g+concrete.b*.24);
         diffuseColor.rgb=mix(concrete*3.20,vec3(.94)+concrete*.53,paint);
         #include <color_fragment>
-        ${metal?'':wallStyle(maps.theme)}
+        ${printed?(archive?`
+          vec3 ink=texture2D(records,fileUv+vec2(0.,clamp((face.y-.009)*.125,.002,.498))).rgb;
+          diffuseColor.rgb=mix(ink*(.79+.50*scale.g+.23*concrete.r),diffuseColor.rgb,abs(upFace));
+        `:`
+          vec3 ink=texture2D(records,fileUv).rgb;
+          diffuseColor.rgb*=.48+1.43*ink.g;
+          diffuseColor.rgb=mix(diffuseColor.rgb,ink,.73*smoothstep(.77,.918,ink.g));
+        `):metal?'':wallStyle(maps.theme)}
+        ${metal?`
+          // Oxidation and paint chips follow the material grain.
+          float wear=smoothstep(.47,.75,scale.r+.23*concrete.b);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.26,.22,.17),wear*.25);
+        `:''}
         ${maps.theme!=='relay'?`
           float runoff=clamp(1.33-.35*face.y,0.,1.)*scale.g;
           diffuseColor.rgb*=.96-.16*scale.r-.22*runoff*(1.-abs(upFace));
@@ -348,17 +430,31 @@ function weathered(T,maps,metal){
         float humid=1.-smoothstep(.06,.79,face.y-.26*scale.r);
         float tide=1.-smoothstep(.055,.24,abs(face.y-.29-.11*scale.r-.08*concrete.g));
         diffuseColor.rgb*=1.-.53*humid-.24*grit;
-        diffuseColor.rgb+=vec3(.088,.076,.054)*tide*scale.b*(1.-abs(upFace));
+        ${archive?'':'diffuseColor.rgb+=vec3(.088,.076,.054)*tide*scale.b*(1.-abs(upFace));'}
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.18,.088,.044),grit*paint*.38);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.38,.43,.52),smoothstep(.72,.99,upFace)*(.17+.67*scale.b)*${Number(maps.theme==='relay'||maps.theme==='beacon'||maps.theme==='reservoir').toFixed(1)});
       `)
       .replace('#include <opaque_fragment>',`
         outgoingLight+=vec3(.003,.006,.012)*(.9+.4*scale.b);
         ${maps.theme==='kilns'?`outgoingLight+=vec3(.28,.038,.003)*max(0.,1.-abs(face.y-1.14)*.89)*(.15+.74*scale.r);`:''}
+        ${maps.theme==='pumps'?`
+          outgoingLight+=vec3(.013,.064,.086)*(.29+.73*scale.r)*smoothstep(1.25,2.46,face.y)*(1.-smoothstep(2.46,4.3,face.y));
+        `:''}
+        ${maps.theme==='reservoir'?`
+          float rim=1.-max(dot(normalize(vViewPosition),normal),0.);
+          outgoingLight+=vec3(.035,.16,.27)*(.23+scale.b)*(.43+.57*rim)*smoothstep(.46,2.1,face.y);
+        `:''}
         ${maps.theme==='lift'?`outgoingLight+=vec3(.19,.053,.012)*smoothstep(.83,.96,abs(cos((face.x-1.)*.4619)))*smoothstep(1.4,3.,face.y);`:''}
         ${interior(maps.theme)?'outgoingLight*=.48+1.04*spill.y;':
           'outgoingLight*=mix(vec3(1.),vec3(.47,.54,.68),spill.x*(1.-smoothstep(.18,3.4,face.y)));'}
-        outgoingLight*=mix(.39,1.14,smoothstep(-.28,2.5,face.y));
+        ${archive?`
+          float bounce=texture2D(floorLight,lampUV).a;
+          float pane=smoothstep(.1,3.8,face.y);
+          float shade=1.-.77*smoothstep(4.05,4.8,face.y);
+          outgoingLight*=mix(.76,1.51,pane);
+          outgoingLight+=diffuseColor.rgb*(vec3(.17,.15,.14)+vec3(1.43,.80,.36)*bounce*(.20+.80*pane));
+          outgoingLight*=shade;
+        `:'outgoingLight*=mix(.52,1.13,smoothstep(-.28,2.5,face.y));'}
         #include <opaque_fragment>
       `);
   };
@@ -484,7 +580,7 @@ function winterEdges(T,group,maps,random,size,clumps,forest){
       index.push(base,base+1,base+2,base,base+2,base+3);
       for(let j=0;j<4;j++){
         const s=(j<2?.26:1.06)*shade;
-        if(maps.theme==='glass')tone.push(.43*s,1.8*s,.69*s);
+        if(maps.theme==='glass')tone.push(.78*s,1.02*s,.55*s);
         else if(maps.theme==='turbine')tone.push(1.75*s,1.28*s,.72*s);
         else tone.push(.86*s,.92*s,s);
       }
@@ -517,9 +613,43 @@ function winterEdges(T,group,maps,random,size,clumps,forest){
 // members sit inside the player's 24 cm padding, never across an open cell.
 function workshops(T,root,theme,palette,maps){
   const shapes={slab:new T.BoxGeometry(),beam:new T.BoxGeometry(),light:new T.BoxGeometry(),
-    drum:new T.CylinderGeometry(.5,.5,1,12),jet:new T.CylinderGeometry(.39,.5,1,12),crag:new T.CylinderGeometry(.16,.58,1,5),rotor:new T.BoxGeometry()};
+    drum:new T.CylinderGeometry(.5,.5,1,12),jet:new T.CylinderGeometry(.39,.5,1,12),crag:new T.CylinderGeometry(.16,.58,1,5),cargo:new T.BoxGeometry(),rotor:new T.BoxGeometry()};
+  if(theme==='turbine'){
+    // Narrow moving tips, heavier roots. Scale only the rotating blade's
+    // section; its hub, rotation angle and clearances stay unchanged.
+    const p=shapes.rotor.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const tip=p.getX(i)>0;
+      p.setY(i,p.getY(i)*(tip?.28:1.41)+(tip?-.35:0));
+      p.setZ(i,p.getZ(i)*(tip?.46:1.));
+    }
+    shapes.rotor.computeVertexNormals();
+  }
   const paint=weathered(T,maps,true),masonry=weathered(T,maps,false);
   const glow=new T.MeshBasicMaterial({toneMapped:false});
+  // Old furnace backing used two overlapping flat boxes. Give the flame bed
+  // its own moving emissive surface; the same control clock freezes motion.
+  if(theme==='kilns'){
+    glow.customProgramCacheKey=()=>'works-hearth-v1';
+    glow.onBeforeCompile=s=>{
+      s.uniforms.embers={value:maps.grit};
+      s.uniforms.fireTime=maps.clock;
+      s.vertexShader='varying vec3 heatPos;\n'+s.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\n heatPos=(instanceMatrix*vec4(position,1.)).xyz;');
+      s.fragmentShader='varying vec3 heatPos; uniform sampler2D embers; uniform float fireTime;\n'+s.fragmentShader.replace('#include <color_fragment>',`
+        #include <color_fragment>
+        if(heatPos.y<2.1){
+          float side=heatPos.x+heatPos.z;
+          vec2 q=vec2(side*.47,heatPos.y*.38-fireTime*.15);
+          float coals=texture2D(embers,q).g;
+          float flame=texture2D(embers,q*vec2(2.3,1.7)+vec2(coals*.24,-fireTime*.17)).r;
+          float fuel=clamp(1.27-heatPos.y*.65+(coals-.46)*1.58+(flame-.42)*1.28,0.,1.);
+          diffuseColor.rgb=mix(vec3(.07,.010,.004),vec3(.99,.14,.009),smoothstep(.05,.53,fuel));
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.,.65,.16),smoothstep(.60,1.,fuel));
+        }
+      `);
+    };
+  }
   const batches=new Map();
   const oil=0x283138,flint=0x65737b,ice=0xdce3e7,accent=palette[2];
   const rotors=[];let rotorMesh=null;
@@ -532,7 +662,7 @@ function workshops(T,root,theme,palette,maps){
   }
   function build(){
     for(const [kind,items] of batches){
-      const mat=kind==='slab'?masonry:kind==='light'?glow:paint;
+      const mat=(kind==='slab'||kind==='cargo')?masonry:kind==='light'?glow:paint;
       const mesh=new T.InstancedMesh(shapes[kind],mat,items.length);
       mesh.name='Works / '+kind;
       items.forEach(([m,color],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,color);});
@@ -561,6 +691,10 @@ function workshops(T,root,theme,palette,maps){
         break;
       case 'pumps':
         post(-1.58);band(0x20555c,.64,.19);
+        if(v<2){
+          trim(0x423d35,1.18,1.36,1.759,.33,2.08,.115);
+          for(let j=0;j<8;j++)trim(0xd8c591,1.156, .47+j*.231,1.839,j%2?.169:.25,.047,.029);
+        }
         for(let i=0;i<2;i++){
           trim(i===0?accent:flint,-1.27+i*.29,h*.5,1.774,.176,h,.176,0,'drum');
           trim(0x172935,-1.27+i*.29,1.4,1.787,.215,.13,.215,0,'drum');
@@ -577,7 +711,7 @@ function workshops(T,root,theme,palette,maps){
         trim(0x160e15,0,2.245,1.746,1.47,.21,.11);
         if(v!==4){
           light(v%2?0xf46c20:0xf35019,0,1.242,2.23,1.28);
-          light(0xffbd54,0,.84,2.263,.36);
+          trim(0x341f19,0,.592,1.837,2.33,.12,.08);
         }
         for(let i=-2;i<=2;i++)trim(0x372221,i*.42,1.29,1.841,.093,1.62,.061);
         trim(oil,0,1.47,1.848,2.52,.12,.07);
@@ -612,8 +746,8 @@ function workshops(T,root,theme,palette,maps){
         if(v%3===0)light(0x9bddea,-.55,h*.66,.037,h*.59);
         break;
       case 'archive':
-        post(-1.6,0x553212);post(.018,0x553212);
-        for(let i=0;i<Math.floor(h*2.);i++)band(0x52270f,.018+i*.5,.051);
+        post(-1.65,0x613c27);post(.018,0x613c27);
+        for(let i=0;i<Math.floor(h*2.);i++)band(0x5e3d29,.018+i*.5,.031);
         if(v===1){
           trim(0x321f1b,0,2.78,1.807,.91,.26,.08);
           light(0xffd89c,0,2.81,.388,.055);
@@ -698,17 +832,6 @@ function workshops(T,root,theme,palette,maps){
         }
         b(0x9aafba,0,h-.21,1.6,.119,.11,2.0);
         break;
-      case 'archive':
-        b(0x382719,0,1.5,2.93,2.68,.18);
-        for(const y of [.51,1.07,1.63,2.19]){
-          b(0x9a7148,0,y,2.75,.11,.21,1.92);
-          for(const u of [-.99,-.34,.31,.96]){
-            b(0x776048,u,y+.22,.50,.29,.11,1.93);
-            b(0xcab38a,u,y+.23,.19,.084,.035,2.02);
-          }
-        }
-        lamp(0xffdfa5,0,2.91,1.18,.07);
-        break;
       case 'lift':
         b(0x222b35,0,1.4,3.16,2.71,.15);
         for(const u of [-1.23,-.82,-.41,0,.41,.82,1.23])b(0x56616b,u,1.4,.102,2.57,.129,1.89);
@@ -741,6 +864,18 @@ function workshops(T,root,theme,palette,maps){
             part('beam',col,x+.49*side,h+y,z,.115,t*.15,.10,0,0,(i%2?1:-1)*.56);
           }
         }
+        // Guy plates, an aerial comb and a compact maintenance stage.
+        for(let tier=1;tier<4;tier++){
+          const height=t*tier*.25;
+          box(oil,0,height,0,1.17,.074,1.17);
+          if(tier!==3)continue;
+          box(0x81462a,0,height+.041,0,1.87,.071,1.64);
+          for(let n of [-1,1]){
+            box(oil,n*.81,height+.43,0,.062,.76,.058);
+            box(oil,n*.81,height+.84,0,.062,.05,1.67);
+          }
+        }
+        for(let i=-2;i<=2;i++)box(flint,i*.17,t+.64,0,.048,.047,.64-.071*i);
         drum(flint,0,t+.49,0,.09,1.03);
         box(accent,0,t-.15,0,1.32,.26,1.35);
         part('light',0xff3304,x,h+t+1,z,.22,.26,.23);
@@ -757,7 +892,7 @@ function workshops(T,root,theme,palette,maps){
       }
       case 'freight':{
         const color=v<.33?0xdeaa37:v<.56?0x3c6379:0xa54227;
-        box(color,0,1.295,0,3.374,2.58,3.374);
+        part('cargo',color,x,h+1.295,z,3.374,2.58,3.374);
         box(oil,0,2.58,0,3.4,.085,3.4);
         for(const dir of [-1,1])box(oil,dir*1.58,1.31,0,.093,2.63,3.39);
         break;
@@ -766,6 +901,11 @@ function workshops(T,root,theme,palette,maps){
         const y=6.4+v*2.4;
         part('jet',ice,x,h+y*.5,z,.58,y,.58);
         box(ice,0,y,0,1.74,.67,.72);
+        drum(oil,0,.14,0,.75,.26);
+        drum(0x8b4522,0,1.31,0,.574,.28);
+        box(oil,.55,y,0,.61,.39,.734);
+        for(let n=0;n<3;n++)box(flint,.35+n*.17,y,0,.049,.40,.747);
+        part('light',0xff5c2f,x+.6,h+y+.4,z,.127,.11,.11);
         const hub=new T.Vector3(x-.98,h+y,z);
         for(let i=0;i<3;i++){
           const a=i*TAU/3+v*6;
@@ -796,7 +936,20 @@ function workshops(T,root,theme,palette,maps){
         drum(accent,0,t*.61,0,1.86,t*.14);drum(oil,0,t,0,2.4,.39);
         part('light',0xffda8c,x,h+t+.82,z,1.56,1.31,1.54);
         for(let i=0;i<6;i++)box(oil,.83*Math.cos(i*TAU/6),t+.85,.83*Math.sin(i*TAU/6),.078,1.36,.078);
+        for(let j=0;j<8;j++){
+          const a=(j+.5)*TAU/8,dx=Math.cos(a),dz=Math.sin(a);
+          box(oil,dx*1.36,t+.34,dz*1.36,.049,.89,.049);
+          for(let y of [.32,.77])part('beam',flint,x+dx*1.247,h+t+y,z+dz*1.247,
+            .038,.047,1.09,-a);
+        }
+        // Rounded lantern cap, service rail and fuse cabinet, no extra draw.
+        drum(flint,0,t-.14,0,2.76,.135);
         drum(accent,0,t+1.59,0,2.32,.26);
+        drum(oil,0,t+1.77,0,1.87,.148);
+        drum(accent,0,t+1.91,0,1.37,.173);
+        box(oil,0,.81,.886,.74,1.79,.175);
+        box(0x9c5038,0,.83,.956,.55,1.56,.086);
+        for(let i=0;i<4;i++)box(oil,0,.81+i*.11,1.012,.46,.033,.044);
         drum(flint,0,t+1.98,0,.095,.68);
         break;
       }
@@ -831,6 +984,8 @@ function workshops(T,root,theme,palette,maps){
           bar(0x372214,x,4.94,z,.05,.8,.05);
           bar(0xba8c51,x,4.5,z,.64,.22,.64,'jet');
           bar(0xffdb95,x,4.37,z,.52,.13,.52,'light');
+          bar(0x584530,x,4.46,z,.68,.042,.68,'jet');
+          for(let j=0;j<4;j++)bar(0x483424,x+.291*Math.cos(j*1.57),4.43,z+.291*Math.sin(j*1.57),.035,.35,.035);
         }
       }
     }
@@ -846,6 +1001,12 @@ function workshops(T,root,theme,palette,maps){
         }
       }
       for(let n=-8;n<=8;n++)bar(0x7a9b97,cx,6.2,cz+n*5.1,w,.09,.075);
+      for(const {x,z,row,col} of cells)if((3*row+col)%11===1){
+        const rail=4.35+.39*Math.sin(x+z);
+        for(let side of [-1,1])bar(0x344844,x+side*.98,(6.2+rail)/2,z,.035,6.2-rail,.035);
+        bar(0x425f55,x,rail,z,2.2,.17,.47);
+        bar(0xffe6bc,x,rail-.09,z,2.02,.064,.32,'light');
+      }
     }
     if(theme==='freight'){
       // Three deep orange portal cranes: runway, truss, trolley and hook.
@@ -887,10 +1048,26 @@ function workshops(T,root,theme,palette,maps){
         }
       }
       bar(0x12101c,cx,15.19,cz,w,.32,h);
+      // Terminate rail runs inside the shaft, not against the fog clear
+      // colour. The perimeter starts above every walkable route.
+      for(const dir of [-1,1]){
+        bar(0x2c3642,cx+dir*(w*.5-.6),9.16,cz,.48,11.7,h);
+        bar(0x2c3642,cx,9.16,cz+dir*(h*.5-.6),w,11.7,.48);
+        for(const level of [5.4,10.48]){
+          bar(0x4e443d,cx+dir*(w*.5-1.04),level,cz,.42,.27,h);
+          bar(0x4e443d,cx,level,cz+dir*(h*.5-1.04),w,.27,.42);
+        }
+      }
+
       for(let k=-6;k<=6;k++){
         const x=cx+k*6.8;
         for(let y of [5.4,10.48,14.8])bar(steel,x,y,cz,.34,.35,h);
         bar(0xffc379,x,5.16,cz,.053,.054,h,'light');
+        for(let p=-4;p<=4;p++){
+          const z=cz+p*6.8;
+          bar(0x20232c,x,5.41,z,.43,.46,.52);
+          bar(0xd28b47,x,5.37,z,.49,.13,.55);
+        }
         bar(steel,cx,7.9,cz+k*6.8,w,.53,.61);
         const z=cz+k*6.8;
         for(let d of [-1,1])bar(0x211f28,cx,12.7+d*.27,z,w,.15,.20);
@@ -1024,7 +1201,7 @@ export function buildCampaignWorld(T,scene,plan,manager){
     return base+((theme==='kilns'||theme==='reservoir')&&!perimeter?(shift%5)*.29:0);
   }));
   const maps={
-    theme,clock:{value:0},offset:new T.Vector2(random()*33,random()*51),
+    theme,panels:worksAtlas(T,theme),clock:{value:0},offset:new T.Vector2(random()*33,random()*51),
     mud:tex('brown_mud_rocks_01',true),ruts:tex('brown_mud_rocks_01_n'),
     wall:tex('concrete_layers',true),relief:tex('concrete_layers_n'),
     grit:tex('scree'),sky:!interior(theme)&&tex('overcast',true,true),
@@ -1036,7 +1213,7 @@ export function buildCampaignWorld(T,scene,plan,manager){
     worldUV:new T.Vector4(1/w,-1/h,-left/w,south/h)
   };
   if(!interior(theme))root.add(makeSky(T,maps,air));
-  root.add(makeFloor(T,ground,size,palette,maps));
+  root.add(makeFloor(T,ground,size,palette,maps,rows));
   const work=workshops(T,root,theme,palette,maps),clumps=[],forest=[];
   work.span(size,cells);
   const {width:fw,height:fh,data}=maps.field.image;
@@ -1077,7 +1254,7 @@ export function buildCampaignWorld(T,scene,plan,manager){
       if((near&&dz===1&&c%2===s.col%2)||(near&&dx!==0&&variation<2)||((key*97+7)%11<2)){
         traces.cluster(x+dx*HALF,z+dz*HALF,dx,dz,key);
       }
-      if(theme!=='relay'&&(spawnFront||((r*7+c*11+dx-dz)%13+13)%13===0)){
+      if(theme!=='archive'&&theme!=='relay'&&(spawnFront||((r*7+c*11+dx-dz)%13+13)%13===0)){
         work.exhibit(x,z,dx,dz,top);
       }
     }

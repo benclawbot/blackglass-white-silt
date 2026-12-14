@@ -324,3 +324,26 @@ unchanged.
 
 Verification: `node --test tests/*.mjs`. Actual mobile hardware frame rates
 aren’t claimed by the software rendering checks.
+
+## V26 — Solo release quality pass
+
+The [reusable release prompt](docs/AAA-QUALITY-LOOP.md) records how the
+current game is audited, implemented, and compared against the previous
+build. This release remains single-player.
+
+- Archive cabinetry, landmarks and worn floors have original finishes.
+  Kiln and freight surfaces and lighting read more clearly; mobile can
+  skip more geometry outside its view.
+- Crew silhouettes are easier to tell apart; movement settles through
+  the face, shoulders and hands rather than snapping the whole rig.
+- Shorter mission guidance follows the route you choose. Timed objectives
+  and retry rules behave consistently across tested refresh rates.
+- Phone menus are easier to reach, the campaign records completed sectors
+  locally, and a launch or audio interruption no longer requires guessing
+  what went wrong.
+- The 599,960-byte audio bank is outside the blocking module chain and
+  warms asynchronously when sound is wanted. Audio remains local to the
+  game's own hosted assets.
+
+The portrait and landscape browser checks use software WebGL. They do
+not establish frame rates on physical Android hardware.

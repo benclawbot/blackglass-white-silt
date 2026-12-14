@@ -46,12 +46,17 @@ function shape(T,r,kind) {
   const wool=runner?0x594334:heavy?0x443735:storm?0x844935:0x35383b;
   const strap=0x393833, hem=0x282b2d, seal=0x191d21, boot=0x302e2b, nickel=0x756e5a;
   const tape=runner?0xb6ad8d:storm?0xd6c29c:0x999084, orange=heavy?0xab522d:runner?0x9d6331:storm?0xd8ad77:0xa4603c;
-  const seams=[],pos=[],col=[],uv=[],indices=[[],[],[],[]],si=[],sw=[], c=new T.Color();
+  const seams=[],pos=[],col=[],uv=[],indices=[[],[],[],[]],si=[],sw=[],dye=[], c=new T.Color();
   const {sin,cos,abs,pow}=Math;
-  function add(index,p,uvx,uvy,shade,secondary,blend,smudge=0){
+  // Two dye baths. Keep hardware, faces, leather, zips and lining neutral.
+  // A signed byte picks the shell (+) or reflective trim (-), and its depth.
+  const panel=color=>color===jacket||color===0x495257?127:
+    color===chest?92:color===wool?53:color===tape?-127:color===orange?-103:0;
+  function add(index,p,uvx,uvy,shade,secondary,blend,smudge=0,bath=0){
     const [x,y,z]=p, [a,b,d]=r.at[index];
     pos.push(a+x,b+y,d+z);uv.push(uvx,uvy);
     col.push(c.r*shade+smudge*.055,c.g*shade+smudge*.045,c.b*shade+smudge*.029);
+    dye.push(bath);
     si.push(index,secondary||0,0,0);sw.push(1-blend,blend,0,0);
   }
   function strip(mat,width,j,k){
@@ -126,6 +131,7 @@ function shape(T,r,kind) {
         else if(!heavy)c.setHex(y<-.327?0x45474a:jacket);
       }
       if(closed&&(!hoodRim||y<=.015||y>=.167))seams.push([pos.length/3,pos.length/3+N]);
+      const bath=mat===0?panel(color):0;
       for(let k=0;k<=N;k++){
         const a=mix(start,stop,k/N),p=sample(a,y);
         dyed.push(p[3]);
@@ -134,7 +140,7 @@ function shape(T,r,kind) {
         const dirt=mat<2?clamp(1-h*1.55)*clamp(gravel)+
           (w>.004?clamp(gravel-.48)*.37*clamp(p[3]*1.4-.52):0):0;
         add(primary,p,knit?trimU(2,(y-first)/(last-first)):mat===2?(storm?4:2)+k/N:k/N*width+state*.2,
-          knit?k/N*2:mat===2?(y-first)/(last-first):y*3.4+state*.68,p[3],secondary,blend,dirt);
+          knit?k/N*2:mat===2?(y-first)/(last-first):y*3.4+state*.68,p[3],secondary,blend,dirt,bath);
         strip(mat,N,j,k);
       }
     }
@@ -203,7 +209,7 @@ function shape(T,r,kind) {
             U=trimU(line,across?t:u+.5);
             V=across?a*(line===2?.33:1.07):y*(line===1?5.:7.6);
           }
-          add(primary,p,U,V,p[3]*(edge?.67:1),secondary,mixTo(y));
+          add(primary,p,U,V,p[3]*(edge?.67:1),secondary,mixTo(y),0,mat===0?panel(color):0);
           strip(mat,wide,j,k);
         }
       }
@@ -553,7 +559,10 @@ function shape(T,r,kind) {
   for(let i=0;i<indices.length;i++){geo.addGroup(idx.length,indices[i].length,i);for(const v of indices[i])idx.push(v)}
   for(const [key,data,n] of [['position',pos,3],['color',col,3],['uv',uv,2],['skinWeight',sw,4]])
     geo.setAttribute(key,new T.Float32BufferAttribute(data,n));
-  geo.setAttribute('skinIndex',new T.Uint16BufferAttribute(si,4));
+  // Only 15 bones. Byte indices pay for the garment mask and still save
+  // three bytes per vertex without quantizing positions or joint weights.
+  geo.setAttribute('skinIndex',new T.Uint8BufferAttribute(si,4));
+  geo.setAttribute('coatDye',new T.Int8BufferAttribute(dye,1,true));
   geo.setIndex(idx);geo.computeVertexNormals();
   const normals=geo.getAttribute('normal'),a=new T.Vector3(),b=new T.Vector3();
   for(const [i,j] of seams){
@@ -704,7 +713,7 @@ export function createCast(T,scene){
   }
   // Very low-budget sky wrap: our primary light is behind the actors. The
   // cold sky reflected from the open wash must also reach fabric in shade.
-  for(const finish of [cloth,rubber])finish.onBeforeCompile=shader=>{
+  function weaveShader(shader){
     shader.fragmentShader=shader.fragmentShader
       .replace('#include <map_fragment>',`
         vec4 clothSample=texture2D(map,vMapUv);
@@ -748,7 +757,32 @@ export function createCast(T,scene){
       outgoingLight+=diffuseColor.rgb*cloud*vec3(.92,.98,1.04)+vec3(.003,.004,.005)
         +vec3(.16,.217,.284)*edge*nap+vec3(.095,.12,.14)*sheen;
       #include <opaque_fragment>`);
-  };
+  }
+  // Four stable dye lots across all cuts. Tint the dyed yarn in the vertex
+  // stage, before stitching and salt glints, not the whole lit character.
+  // The materials share one program, the same colour/slope tile and mesh.
+  function dyed(m,r,g,b,tr,tg,tb){
+    const shell=new T.Vector3(r,g,b), trim=new T.Vector3(tr,tg,tb);
+    m.onBeforeCompile=shader=>{
+      weaveShader(shader);
+      shader.uniforms.wsShell={value:shell};
+      shader.uniforms.wsTrim={value:trim};
+      if(shader.vertexShader)shader.vertexShader=
+        'attribute float coatDye; uniform vec3 wsShell,wsTrim;\n'+shader.vertexShader
+          .replace('#include <color_vertex>',`
+          #include <color_vertex>
+          vColor.rgb*=vec3(1.)+max(0.,coatDye)*(wsShell-1.)+max(0.,-coatDye)*(wsTrim-1.);
+        `);
+    };
+    return m;
+  }
+  dyed(rubber,1,1,1,1,1,1);
+  const lots=[
+    dyed(cloth.clone(),1.19,.66,.43, 1.55,1.28,.92),
+    dyed(cloth.clone(),.51,.88,1.52, 1.83,.88,.42),
+    dyed(cloth.clone(),1.15,1.16,1.14, 1.63,.65,.30),
+    dyed(cloth,.67,.59,.63, 1.32,1.63,1.93),
+  ];
   // Lens and skin share the small third material batch. The lens is
   // identified by its reserved UV range. A second x band picks the other
   // portrait for the dark-blue suit without an extra texture or material.
@@ -909,12 +943,12 @@ export function createCast(T,scene){
   if(typeof window!=='undefined')job=defer(tailor);
   function spawn(a){
     const r=rig(T),kind=a.kind||'guard',heavy=kind==='heavy',runner=kind==='runner';
-    const phase=(hash(a.id)%6283*.001+(Number(a.id)||0)*2.37)%TAU;
+    const seed=hash(a.id),phase=(seed%6283*.001+(Number(a.id)||0)*2.37)%TAU;
     const cut=kind==='guard'&&phase<Math.PI?'storm':kind;
     if(!stock.has(cut))stock.set(cut,shape(T,r,cut));
     const lamp=new T.MeshBasicMaterial({color:0xffd07f,toneMapped:false});
     const expression=new T.Vector3();
-    const body=new T.SkinnedMesh(stock.get(cut),[cloth,rubber,face(expression),lamp]);
+    const body=new T.SkinnedMesh(stock.get(cut),[lots[seed%lots.length],rubber,face(expression),lamp]);
     body.name='Silt / '+kind;body.userData.id=a.id;body.userData.footstep=0;body.add(r.all[0]);
     body.bind(new T.Skeleton(r.all));
     body.castShadow=true;body.receiveShadow=true;
@@ -924,7 +958,8 @@ export function createCast(T,scene){
     const wi=heavy?1.04:runner?.95:1;
     body.scale.set(wi,heavy?1.035:runner?.985:1,wi);
     const h={root,body,floor,b:r.b,lamp,expression,kind,x:a.x,z:a.z,angle:0,first:true,phase,stride:0,vx:0,vz:0,next:phase<3.14159?1:-1,alert:0,sign:phase<3.14159?1:-1,drop:0,hit:0,
-      shoulder:0,cuff:0,fallSide:0,fallPace:0};
+      shoulder:0,cuff:0,fallSide:0,fallPace:0,
+      exertion:0,respiration:phase,flinch:0,release:0,reaction:0,brace:0,priorHit:0};
     live.set(a.id,h);return h;
   }
   function discard(h){
@@ -1146,7 +1181,17 @@ export function createCast(T,scene){
       }
       h.stride=mix(h.stride,target,1-Math.exp(-dt*(target>h.stride?10:7)));
       h.alert=mix(h.alert,aggro,1-Math.exp(-dt*(heavy?5:8)));
-      h.hit=mix(h.hit,dead?0:clamp(Number(a.hit)||0),1-Math.exp(-dt*24));
+      // Face first, then one shoulder, then a protective sweep of the
+      // forearms. A repeated jolt reverses the bias through a follow filter
+      // instead of flipping a fully extended pose from one side to the other.
+      const impact=dead?0:clamp(Number(a.hit)||0);
+      if(impact>h.priorHit+.15)h.reaction=h.reaction?-h.reaction:sign;
+      h.priorHit=impact;
+      h.hit=mix(h.hit,impact,1-Math.exp(-dt*24));
+      const lagRate=1-Math.exp(-dt*(heavy?12:runner?18:15));
+      h.flinch=mix(h.flinch,h.hit,lagRate);
+      h.brace=mix(h.brace,h.reaction*h.hit,lagRate);
+      h.release=mix(h.release,h.flinch,1-Math.exp(-dt*7.2));
       if(dead)h.drop=Math.max(clamp(Number(a.down)||0),Math.min(1,h.drop+dt*.97));else h.drop=0;
       const n=h.drop+.037*Math.sin(h.phase)*Math.sin(Math.PI*h.drop);
       const falling=fall(n,.11,.825),land=fall(n,.5,.86),fold=fall(n,.03,.49)*(1-land);
@@ -1181,7 +1226,18 @@ export function createCast(T,scene){
       // Use the same event as the audible step, independent of actor clocks.
       const beat=h.strikeAge*(heavy?4.7:runner?6.3:5.4);
       const catchStep=h.strikeLoad*(1-falling)*(beat<1?16*beat*beat*(1-beat)*(1-beat):0);
-      const breath=Math.sin(time*(heavy?2.32:runner?3.45:2.81)+h.phase)*(1-land);
+      // Breath does not reset or abruptly slow on stopping. The upper chest
+      // expands over a short inhale, and the wrists drop on a longer exhale.
+      // Leave the pelvis, leg solver and footfall timing independent.
+      const effort=walk*wake;
+      h.exertion=mix(h.exertion,effort,1-Math.exp(-dt*(effort>h.exertion?1.8:.91)));
+      const rate=(heavy?2.07:runner?2.69:2.32)+.27*Math.sin(h.phase)+h.exertion*2.2;
+      h.respiration=(h.respiration+dt*rate)%TAU;
+      const breath=Math.sin(h.respiration+.21*Math.sin(h.respiration))*(1-land);
+      const wind=h.exertion*(1-walk)*(1-falling)*wake;
+      const inhale=breath*(.003+.013*wind);
+      const shrug=h.flinch*(1-falling), recoilSide=h.brace*(1-falling);
+      const unwind=h.release*(1-falling);
       const sway=Math.sin(time*(1.38+.27*Math.sin(h.phase))+h.phase)*(1-land);
       const shift=Math.sin(time*1.37+h.phase)*alert*(1-walk);
       const hurt=h.hit*(1-falling), weight=(.62*Math.sin(h.phase+.5)+.27*sway)*(1-walk)*(1-land);
@@ -1198,7 +1254,7 @@ export function createCast(T,scene){
         const tick=(time+h.phase*.53)%cycle;
         const blink=fall(tick,.02,.092)*(1-fall(tick,.113,.22));
         const look=.004*Math.sin(1.7*time+h.phase)+.035*glance+.009*check;
-        h.expression.set(Math.max(blink,fall(n,.23,.63),.58*hurt),look*(1-falling),alert);
+        h.expression.set(Math.max(blink,fall(n,.23,.63),fall(hurt,.07,.54)),look*(1-falling),alert);
       }
       // Pelvis and foot targets stay in phase. A turn loads the upper body
       // differently from an equal-speed straight stride; the coat, forearms
@@ -1261,15 +1317,17 @@ export function createCast(T,scene){
         pos.y=mix(h.height,pos.y,1-Math.exp(-dt*(heavy?23:31)));
       h.height=pos.y;
       b.hips.position.y=mix(b.hips.position.y,.203,fall(n,.04,.81))-.083*fold+.022*jolt;
-      b.body.rotation.set(mix(.051+tilt+.116*plant-.072*settle+.046*wheel*wheel+.062*alert+.014*breath-.28*hurt+(heavy?.079:0),-1.566,falling)+.29*fold+.086*jolt+(heavy?.24:.33)*kneel-.074*h.shoulder+.023*Math.abs(catchStep),
-        .124*m+(.083+.05*drift)*h.chestBeat+.081*bank+chestYaw+.11*wheel+hurt*sign*.14+.097*shift+.68*twist+sign*.19*approach+.075*spill*land+.165*slide*(1-land),
+      b.body.scale.z=1+2.25*inhale;
+      b.body.rotation.set(mix(.051+tilt+.116*plant-.072*settle+.046*wheel*wheel+.062*alert+.014*breath-.28*hurt+(heavy?.079:0),-1.566,falling)+.29*fold+.086*jolt+(heavy?.24:.33)*kneel-.074*h.shoulder+.023*Math.abs(catchStep)
+          +wind*(.089-.048*breath)+.169*unwind,
+        .124*m+(.083+.05*drift)*h.chestBeat+.081*bank+chestYaw+.11*wheel+.29*recoilSide+.097*shift+.68*twist+sign*.19*approach+.075*spill*land+.165*slide*(1-land),
         sign*(.032*sway+.164*hurt+(.19+.085*Math.sin(h.phase))*fold+.073*falling-.078*kneel)+.078*weight-.047*support-.039*h.roll-lean-.037*wheel-.036*catchStep-.29*slide);
       // The pack stops first. Let the neck roll back into the hood a
       // fraction later; otherwise the head stays visibly raised at rest.
       const recline=fall(n,.66,.979);
       b.head.position.z=.038-.052*recline;
-      b.head.rotation.set(-.033+.184*check-.096*walk-.069*surge-.056*alert+.024*breath-.071*kneel-.21*hurt+.265*fold+.19*land-.71*recline-(heavy?.076:0),
-        -.083*h.chestBeat+.129*check+.95*lead-chestYaw+glance-.48*land*sign-.057*shift-.81*twist-sign*.37*approach,
+      b.head.rotation.set(-.033+.184*check-.096*walk-.069*surge-.056*alert+.024*breath-.071*kneel-.21*hurt+.265*fold+.19*land-.71*recline-(heavy?.076:0)+.19*shrug-.059*wind,
+        -.083*h.chestBeat+.129*check+.95*lead-chestYaw+glance-.48*land*sign-.057*shift-.81*twist-sign*.37*approach-.45*recoilSide,
         -.095*hurt*sign+.07*sign*land+.016*support+.022*h.roll+.68*lean-.042*shift+.023*catchStep+.17*spill*fall(n,.68,1));
       inv.copy(b.hips.quaternion).invert();
       for(const f of h.feet){
@@ -1305,6 +1363,9 @@ export function createCast(T,scene){
         const delay=brace?0:.065;
         const release=fall(n,.54+delay,.92+delay);
         const lag=fall(n,.61+delay,.935+delay);
+        const reflex=shrug+.62*s*recoilSide;
+        arm.position.y=.442+inhale+.031*reflex;
+        arm.position.z=-.027*reflex+.011*wind;
         arm.rotation.set(mix(-raise+swing-.28*hurt-(brace?.73:.015)*kneel-(leading?.63:-.13)*h.shoulder+s*.052*catchStep,
           -.10+.074*s*sign,falling)+release*(.46-.137*s*spill-.074*s*sign),s*(-.105-alert*(leading?.39:.16)*(1-.72*free)+.046*sway-.32*approach*(brace?1:0)),
           s*(.083+.03*walk+.066*Math.abs(wheel)+.061*settle+.044*Math.abs(side)*(1-falling)+(leading?.12:.051)*alert+.165*hurt+.55*fold+(.39+.245*s*spill)*land+.13*kneel)+.036*weight);
@@ -1312,6 +1373,9 @@ export function createCast(T,scene){
           (leading?.35:runner?.47:heavy?.24:.56)*alert-.19*hurt+(leading?.35:.18)*h.cuff-.26*approach,
           -.041+.102*s*spill,lag),s*(.075+.19*alert),-s*(.063+(leading?.191:.16)*alert+.064*walk+.061*sway+.18*approach*(brace?1:0)));
         palm.rotation.set(.052*breath+.12*alert-.113*s*h.wristBeat-.14*(h.cuff-h.shoulder)-.18*lag,-s*.182+check*(leading?.43:0),s*(.037+.091*alert+.26*lag));
+        arm.rotation.z+=s*(.26*reflex-.066*unwind+.052*wind);
+        elbow.rotation.x+=-.42*reflex-.16*unwind+.13*wind;
+        palm.rotation.z+=s*(.42*unwind+.093*wind);
       }
       patch(h.floor,0,0,-land*.095,.89+land*.44,1.09+land*1.61,.146+.62*land+.058*kneel,sx,sz);
       const glow=h.lamp.color;
@@ -1332,7 +1396,7 @@ export function createCast(T,scene){
     reset();
     for(const g of stock.values())g.dispose();
     stock.clear();
-    for(const m of [shade,cloth,rubber,skin,weave,shadow])m.dispose();
+    for(const m of [shade,...lots,rubber,skin,weave,shadow])m.dispose();
   }
   return {update,reset,hitMeshes,dispose};
 }

@@ -1,9 +1,9 @@
 // A dedicated manager for base terrain: the optional outcrops have their
 // own loader and must never move this gate or change its denominator.
 export function createSceneLoad(T, get, raf) {
-  const button=get('start'), meter=get('load'), state=get('state');
+  const button=get('start'), meter=get('load'), state=get('state'), retry=get('loadRetry');
   const manager=new T.LoadingManager();
-  let pending=false, stopped=false, tasks;
+  let pending=false, stopped=false, queued=false, tasks;
   button.disabled=true;
   state.textContent='Building scene…';
 
@@ -12,9 +12,11 @@ export function createSceneLoad(T, get, raf) {
     button.disabled=true;
     meter.hidden=get('visuals').hidden=true;
     state.textContent=message;
+    if(retry)retry.hidden=false;
   }
   function firstFrame() {
-    if(stopped)return;
+    if(stopped||queued)return;
+    queued=true;
     state.textContent='Rendering first frame…';
     raf(ts=>{
       if(stopped)return;
@@ -32,7 +34,8 @@ export function createSceneLoad(T, get, raf) {
       meter.hidden=true;
       state.textContent='MISSION READY';
       button.disabled=false;
-      tasks.detail();
+      if(retry)retry.hidden=true;
+      optional(tasks.detail);
     });
   }
   manager.onStart=()=>{pending=true};
@@ -48,15 +51,19 @@ export function createSceneLoad(T, get, raf) {
     if(tasks)firstFrame();
   };
   manager.onError=()=>{if(!stopped)fail('Terrain unavailable. Reload to retry.')};
+  function optional(fn){
+    // Optional scenery must not affect whether the campaign can be played.
+    try{fn?.()?.catch?.(()=>{});}catch{}
+  }
   function prepared({render,playable,detail}) {
-    if(stopped)return;
+    if(stopped||tasks)return;
     if(pending){
       tasks={render,playable,detail};
       state.textContent='Loading terrain…';
     }else{
       // Synchronous loaders have no asynchronous image queue: preserve
       // preloading for the standalone offline renderer in this case.
-      detail();
+      optional(detail);
       tasks={render,playable,detail:()=>{}};
       firstFrame();
     }

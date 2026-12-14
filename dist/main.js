@@ -27,6 +27,48 @@ const chapterKey=(()=>{
 })();
 const chapterIndex=CAMPAIGN_LEVELS.findIndex(level=>level.id===chapterKey);
 const chapter=CAMPAIGN_LEVELS[chapterIndex]||null;
+// Record only completed chapters. An interrupted mission never becomes a save.
+const completedKey='blackglass:white-silt:completed:1';
+const audioKey='blackglass:white-silt:muted:1';
+const originalBrief=$('synopsis').textContent;
+const completed=new Set();
+const sectorOptions=[];
+function restoreCompleted(){
+ try{
+  const ids=JSON.parse(window.localStorage.getItem(completedKey));
+  if(Array.isArray(ids))for(const level of CAMPAIGN_LEVELS)if(ids.includes(level.id))completed.add(level.id);
+ }catch{}
+}
+restoreCompleted();
+function remember(key,value){
+ try{window.localStorage.setItem(key,JSON.stringify(value))}
+ catch{$('saveNotice').hidden=false}
+}
+function markSectors(){
+ for(const {row,level,index} of sectorOptions){
+  row.textContent=(completed.has(level.id)?'✓ ':'')+(index+1)+'. '+level.title;
+ }
+}
+function previewChapter(){
+ const selected=CAMPAIGN_LEVELS.findIndex(level=>level.id===$('chapterSelect').value);
+ const entry=CAMPAIGN_LEVELS[selected];
+ const different=selected!==chapterIndex;
+ const held=!$('continueGame').hidden;
+ const badge=entry?[(entry.modeTitle||'Recovery'),String(selected+1).padStart(2,'0')+' / '+CAMPAIGN_LEVELS.length,entry.title,completed.has(entry.id)&&'Cleared']:
+  [completed.size&&completed.size+' / '+CAMPAIGN_LEVELS.length+' sectors cleared'];
+ if(different&&held)badge.push('Loading ends your current run.');
+ text('synopsis',entry?entry.brief:originalBrief);
+ text('chapterBadge',badge.filter(Boolean).join(' · '));
+ $('chapterBadge').hidden=!$('chapterBadge').textContent;
+ $('chapterGo').hidden=!different;
+ $('start').hidden=different;
+}
+function previewSwitch(){
+ const selected=$('pauseSelect').value, different=selected!==(chapter?.id||'');
+ $('switchLevel').classList.toggle('different',different);
+ $('switchNotice').hidden=!different||mode==='win';
+ text('switchNotice',different?'Loading another level ends this run.':'');
+}
 function openChapter(id){
  if(!window.location?.href)return;
  const page=new URL(window.location.href);
@@ -39,10 +81,13 @@ for(const picker of [$('chapterSelect'),$('pauseSelect')]){
  for(const [i,level] of CAMPAIGN_LEVELS.entries()){
   const row=document.createElement('option');
   row.value=level.id;row.textContent=(i+1)+'. '+level.title;
-  picker.append(row);
+  sectorOptions.push({row,level,index:i});picker.append(row);
  }
  picker.value=chapter?.id||'';
 }
+markSectors();previewChapter();
+$('chapterSelect').addEventListener('change',previewChapter);
+$('pauseSelect').addEventListener('change',previewSwitch);
 $('chapterGo').addEventListener('click',()=>openChapter($('chapterSelect').value));
 $('pauseLoad').addEventListener('click',()=>openChapter($('pauseSelect').value));
 $('campaignNext').addEventListener('click',()=>openChapter(CAMPAIGN_LEVELS[chapterIndex+1]?.id));
@@ -53,7 +98,7 @@ $('campaignMenu').addEventListener('click',()=>{
  slate('title');
  $('continueGame').hidden=!held;
  text('start',held?'RESTART':'BEGIN MISSION');
- $('chapterSelect').value=chapter?.id||'';
+ $('chapterSelect').value=chapter?.id||'';previewChapter();
  cover.scrollTop=0;
  (held?$('continueGame'):$('chapterSelect')).focus?.({preventScroll:true});
 });
@@ -61,21 +106,18 @@ $('continueGame').addEventListener('click',event=>{
  if(!ready||mode!=='title'||$('continueGame').hidden)return;
  cover.hidden=true;mode='pause';resume(event);
 });
-if(chapter){
- $('synopsis').textContent=chapter.brief;
- $('chapterBadge').hidden=false;
- $('chapterBadge').textContent=(chapter.modeTitle||'Recovery')+' · '+String(chapterIndex+1).padStart(2,'0')+' / 10 · '+chapter.title;
-}
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const canvasHost=$('world'), hud=$('hud'), cover=$('cover'), end=$('end');
 const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
-const quiet=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const motionPref=matchMedia('(prefers-reduced-motion:reduce)');
+let quiet=motionPref.matches;
 document.body.classList.toggle('touch',mobile);
+document.body.classList.toggle('sector',!!chapter);
 const scene=new T.Scene();
 const camera=new T.PerspectiveCamera(65,1,.065,185);
 const viewScene=new T.Scene();
 const viewCam=new T.PerspectiveCamera(63,1,.035,9);
-const input={keys:new Set(),move:null,look:null,shoot:null,use:null,fire:false,fireEdge:0,working:false,mx:0,my:0};
+const input={keys:new Set(),move:null,look:null,shoot:null,use:null,useEdge:false,fire:false,fireEdge:0,working:false,mx:0,my:0};
 const player={x:0,z:6,h:1.54,heading:0,tilt:0};
 let sceneWorld, cast, mission, setpiece, cinema, water, fx, renderer, ready=false, mode='title', last=0, time=0, beat=0;
 let energy=8, cooldown=0, reloading=0, kicked=0, hitFlash=0, harm=0, frame=0;
@@ -112,15 +154,23 @@ function syncPresentation(save=false){
  text('bodycam',bodycam?'BODYCAM':'FIELD CAM');
  $('bodycam').setAttribute('aria-pressed',String(bodycam));
  $('bodycamDeadzone').value=String(deadzone);
- $('bodycamDeadzone').disabled=!bodycam;
+ $('bodycamDeadzone').disabled=!bodycam||quiet;
+ const floatLabel=Math.round(deadzone*100)+'%';
+ text('bodycamDeadzoneValue',floatLabel);
+ $('bodycamDeadzone').setAttribute('aria-valuetext',floatLabel);
  $('bodycamStrength').value=String(bodycamStrength);
- $('bodycamStrength').disabled=!bodycam;
- text('bodycamStrengthValue',Math.round(bodycamStrength*100)+'%');
+ $('bodycamStrength').disabled=!bodycam||quiet;
+ const fxLabel=Math.round(bodycamStrength*100)+'%';
+ text('bodycamStrengthValue',fxLabel);
+ $('bodycamStrength').setAttribute('aria-valuetext',fxLabel);
  $('bodycamHud').setAttribute('aria-pressed',String(recordHud));
- $('bodycamHud').disabled=!bodycam;
+ $('bodycamHud').disabled=!bodycam||quiet||!bodycamStrength;
  text('bodycamHud',recordHud?'REC ON':'REC OFF');
  const strength=activeCapture();
  syncCaptureHud();
+ if(bodycam&&(quiet||!bodycamStrength))$('bodycamQuietHud').disabled=true;
+ $('cameraNotice').hidden=!bodycam||(!quiet&&!!bodycamStrength);
+ text('cameraNotice',quiet?'Reduced motion is on. Camera effects are paused.':'Increase Camera FX to enable Bodycam effects.');
  document.body.classList.toggle('bodycam',strength>0);
  document.body.style?.setProperty?.('--capture-opacity',String(strength));
  $('captureHud').hidden=strength<=0||!recordHud;
@@ -129,7 +179,7 @@ function syncPresentation(save=false){
  capturePressure.reset();
  if(!bodycam)lens?.reset();
  captureGpu?.reset();
- if(save)try{window.localStorage.setItem(lensSetting,JSON.stringify({on:bodycam,deadzone,strength:bodycamStrength,hud:recordHud,minimalHud:quietHud}));}catch{}
+ if(save)remember(lensSetting,{on:bodycam,deadzone,strength:bodycamStrength,hud:recordHud,minimalHud:quietHud});
 }
 function syncCaptureHud(){
  const enabled=activeCapture()>0&&quietHud;
@@ -145,17 +195,46 @@ function text(id,s){const node=$(id);if(node.textContent!==s)node.textContent=s}
 
 let prop;
 const fxLight=new T.PointLight(0xffad6c,0,7);scene.add(fxLight);
-const soundscape = createSoundscape({sector:chapter?.theme,open:(x,z)=>sceneWorld?.open?.(x,z)??true});
+let savedMute=false;
+try{savedMute=window.localStorage.getItem(audioKey)==='true'}catch{}
+let blockedSound=false;
+function reportSound(status){
+ if(status==='blocked')blockedSound=true;
+ if(status==='muted'||status==='ready')blockedSound=false;
+ $('audioNotice').hidden=!blockedSound;
+ text('audioNotice',blockedSound?'Audio unavailable. Resume to retry, or play muted.':'');
+}
+const soundscape = createSoundscape({muted:savedMute,onStatus:reportSound,sector:chapter?.theme,open:(x,z)=>sceneWorld?.open?.(x,z)??true});
+function syncSound(){
+ $('mute').setAttribute('aria-pressed',String(soundscape.muted));
+ text('mute',soundscape.muted?'SOUND OFF':'SOUND ON');
+ reportSound(soundscape.muted?'muted':soundscape.status);
+}
+syncSound();
+function settings(open){
+ // One shared panel, never two copies of the same control or a modal on top of play.
+ $('titleBrief').hidden=$('runBrief').hidden=open;
+ $('optionsBody').hidden=!open;
+ $('optionsToggle').setAttribute('aria-expanded',String(open));
+ text('optionsToggle',open?'‹ BACK':'SETTINGS');
+ $('visuals').classList.toggle('expanded',open);
+ cover.scrollTop=end.scrollTop=$('optionsBody').scrollTop=0;
+}
+$('optionsToggle').addEventListener('click',()=>settings($('optionsBody').hidden));
+motionPref.addEventListener?.('change',event=>{
+ quiet=event.matches;rig.reset();syncPresentation();
+ if(quiet){gait=lean=followYaw=followPitch=0;lens?.reset()}
+});
 syncPresentation();syncFocus();
 const renderBudget = createRenderBudget();
 let mobileEdges=null, edgeBudget=null;
-let staticSlate=null, slateExposure;
+let staticSlate=null, slateExposure, lastTitleFrame=-Infinity;
 const graphics = createGraphicsControls({get:$,host:window,doc:document,mobile,budget:renderBudget,resize:zoomSize});
 function zoomSize(){
  staticSlate=null;
  if(!renderer)return;
  edgeBudget?.reset();
- const w=innerWidth,h=innerHeight;
+ const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);
  renderer.setPixelRatio(renderBudget.ratio(devicePixelRatio||1,w,h,mobile));
  renderer.setSize(w,h,false);camera.aspect=w/h;baseFov=w<h?66:60;camera.fov=baseFov;camera.updateProjectionMatrix();viewCam.aspect=w/h;viewCam.updateProjectionMatrix();
  graphics.refresh();
@@ -187,7 +266,7 @@ function aim(dx,dy,scale=1){
 }
 function clearInput(){
  input.keys.clear();input.move=input.look=input.shoot=input.use=null;
- input.mx=input.my=0;input.fire=input.working=false;input.fireEdge=0;focusMouse=null;focusButton=false;syncFocus();
+ input.mx=input.my=0;input.fire=input.working=input.useEdge=false;input.fireEdge=0;focusMouse=null;focusButton=false;syncFocus();
  const s=$('stick').querySelector('i');s.style.transform='translate(-50%,-50%)';$('fire').classList.remove('held');
 }
 function lockLook(event){
@@ -226,7 +305,7 @@ function updateReadout(s, direction, impact, rounds, resetting){
  $('capacity').hidden=resetting;
 }
 function begin(checkpoint=false,event){
- if(!ready)return;graphics.resetMeter();soundscape.start(true);renderBudget.reset();clearInput();mission.restart(checkpoint);
+ if(!ready)return;settings(false);graphics.resetMeter();soundscape.start(true);renderBudget.reset();clearInput();mission.restart(checkpoint);
  const s=mission.state.spawn;player.x=s.x;player.z=s.z;player.heading=s.heading??0;player.tilt=0;player.h=sceneWorld.ground(player.x,player.z)+1.54;
  energy=8;cooldown=reloading=kicked=hitFlash=harm=0;
  gait=lean=beat=followYaw=followPitch=dustStep=0;impactFrom=null;fx.reset();
@@ -234,12 +313,16 @@ function begin(checkpoint=false,event){
  previousGround=null;travelSpeed=0;worldFlashUntil=-1;lensDamage=0;stepPulse=false;recordSecond=-1;rig.reset();syncPresentation();
  cast.reset();cover.hidden=end.hidden=true;hud.hidden=false;
  shownObjective='';
- updateReadout(mission.state,bearing(mission.state.target),'',energy,false);
+ const state=mission.state;
+ updateReadout(state,bearing(state.target,state.routeDistance,state.alignment),'',energy,false);
+ updateAction(state);
+ $('reticle').classList.remove('hit');
+ $('fall').style.opacity='0';
  if(!mobile||event?.pointerType==="mouse")lockLook(event);
 }
 function slate(next){
  if(mode===next)return;
- mode=next;syncPresentation();lens?.reset();clearInput();renderBudget.reset();fx?.reset();document.exitPointerLock?.();hud.hidden=true;$('fall').style.opacity='0';
+ mode=next;settings(false);syncPresentation();lens?.reset();clearInput();renderBudget.reset();fx?.reset();document.exitPointerLock?.();hud.hidden=true;$('fall').style.opacity='0';
  soundscape.stop(next);
  if(next==='title'){$('continueGame').hidden=true;cover.append($('visuals'));$('visuals').hidden=!ready;cover.hidden=false;end.hidden=true;return}
  end.append($('visuals'));
@@ -247,14 +330,27 @@ function slate(next){
  const c=mission.state;
  text('endTitle',next==='pause'?'PAUSED':next==='win'?(chapter?'SECTOR CLEAR':'LIFT AWAY'):'SIGNAL LOST');
  text('endSummary',next==='pause'?(chapter?chapter.title:'Original Field Record'):next==='win'?(chapter?(c.ending||chapter.ending||(chapterIndex===CAMPAIGN_LEVELS.length-1?'The final beacon is lit. The quarry crew is clear.':'All stations complete. The route is open to the next sector.')):'The last crew is clear of the basin.'):'Retry from the last completed section.');
+ const win=next==='win';
+ if(win&&chapter&&!completed.has(chapter.id)){
+  restoreCompleted();completed.add(chapter.id);remember(completedKey,[...completed]);markSectors();
+ }
+ const section='Section '+(c.phase+1)+' / '+(c.phaseCount??3);
+ const elapsed=Math.max(0,Math.floor(c.elapsed||0));
+ const clock=Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0');
+ text('runDetail',win?clock+' · '+completed.size+' / '+CAMPAIGN_LEVELS.length+' sectors cleared':
+  next==='pause'?section+' · '+c.objective:section+' · '+clock);
+ $('runDetail').hidden=false;
  text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':'RETRY CHECKPOINT');
  $('reset').hidden=next==='win';
- $('campaignNext').hidden=!(chapter&&next==='win'&&chapterIndex+1<CAMPAIGN_LEVELS.length);
+ const upcoming=CAMPAIGN_LEVELS[chapterIndex+1];
+ $('campaignNext').hidden=!win||!upcoming;
+ if(upcoming)text('campaignNext','NEXT · '+upcoming.title.toUpperCase());
  $('pauseSelect').value=chapter?.id||'';
+ previewSwitch();
  end.scrollTop=0;
- $('retry').focus?.({preventScroll:true});
+ ($('campaignNext').hidden?$('retry'):$('campaignNext')).focus?.({preventScroll:true});
 }
-function resume(event){if(mode==='pause'){graphics.resetMeter();mode='play';syncPresentation();hud.hidden=false;end.hidden=true;soundscape.start();if(!mobile||event?.pointerType==="mouse")lockLook(event)}}
+function resume(event){if(mode==='pause'&&!document.hidden){settings(false);graphics.resetMeter();mode='play';syncPresentation();hud.hidden=false;end.hidden=true;soundscape.start();if(!mobile||event?.pointerType==="mouse")lockLook(event)}}
 function path(x,z,r=.24){
  return sceneWorld.open(x,z) && sceneWorld.open(x-r,z) && sceneWorld.open(x+r,z) && sceneWorld.open(x,z-r) && sceneWorld.open(x,z+r);
 }
@@ -367,7 +463,7 @@ function draw(dt,edges=false){
  sceneWorld.update?.(dt,time,mission.state);
  setpiece.update(dt,time,mission.state);
  cinema.update(dt,time,player,mission.state,quiet);
- if(mode==='title'){camera.position.set(-.45,sceneWorld.ground(-.45,6)+1.67,6);camera.rotation.set(.012,chapter?(mission.state.spawn.heading??0):-.068,0,'YXZ')}
+ if(mode==='title'){camera.position.set(-.45,sceneWorld.ground(-.45,6)+1.67,6);camera.rotation.set(.012,chapter?(mission.state.spawn.previewHeading??mission.state.spawn.heading??0):-.068,0,'YXZ')}
  else alignCamera();
  const play=mode==='play',p=rig.pose,strength=activeCapture();
  const low=$('quality').value==='low';
@@ -436,14 +532,37 @@ function draw(dt,edges=false){
   $('captureCrack').style.opacity=capture&&(!fullCapture||mobile)?String(lensDamage*strength*.62):'0';
  }
 }
+let actionLabel='',actionPercent=-1;
+function updateAction(s){
+ const prompt=s.prompt||'',button=$('use');
+ if(!prompt){
+  if(!button.hidden)button.hidden=true;
+  actionLabel='';actionPercent=-1;
+  return;
+ }
+ const percent=Math.round(clamp(s.progress||0,0,1)*100);
+ if(actionLabel===prompt&&percent===actionPercent)return;
+ actionLabel=prompt;actionPercent=percent;
+ button.hidden=false;
+ button.style.setProperty?.('--completion',percent+'%');
+ button.classList.toggle('ready',prompt==='RELEASE'||s.windowOpen===true);
+ text('use',prompt+(mobile?'':' · E')+(percent>0&&percent<100?' '+percent+'%':''));
+}
 function update(ts){
  requestAnimationFrame(update);
  const elapsed=ts-(last||ts),dt=Math.min(.045,elapsed/1000);last=ts;
+ if(!ready)return;
+ // No need to compete with settings gestures for GPU time. Refresh often
+ // enough to show optional scenery, and invalidate on size/exposure changes.
+ if(mobile&&mode==='title'){
+  if(staticSlate==='title'&&slateExposure===renderer.toneMappingExposure&&ts-lastTitleFrame<100)return;
+  lastTitleFrame=ts;staticSlate='title';slateExposure=renderer.toneMappingExposure;
+ }
  // Leave the last fully composed view behind a paused or completed run.
  if(mobile&&ready&&(mode==='pause'||mode==='fail'||mode==='win')){
   if(staticSlate===mode&&slateExposure===renderer.toneMappingExposure)return;
   staticSlate=mode;slateExposure=renderer.toneMappingExposure;
- }else staticSlate=null;
+ }else if(mode!=='title')staticSlate=null;
  time+=dt;
  if(mode==='play'){
   if(!document.hidden&&activeCapture()>0)capturePressure.sample(elapsed);
@@ -456,7 +575,10 @@ function update(ts){
   input.fireEdge=Math.max(0,input.fireEdge-dt);
   if((input.fire||input.fireEdge>0||input.keys.has('KeyF'))&&activate())input.fireEdge=0;
   const s=mission.state,before=s.hp;
-  mission.tick(dt,{x:player.x,z:player.z,heading:player.heading,halfFov:Math.atan(Math.tan(baseFov*Math.PI/360)*camera.aspect)},input.working||input.keys.has('KeyE'));
+  mission.tick(dt,{x:player.x,z:player.z,heading:player.heading,halfFov:Math.atan(Math.tan(baseFov*Math.PI/360)*camera.aspect)},input.working||input.useEdge||input.keys.has('KeyE'));
+  input.useEdge=false;
+  // Pulse windows and release cues can be shorter than a three-frame HUD tick.
+  updateAction(s);
   for(const pending of s.shots||[]){
    if(pending.hit)impactFrom={x:pending.x,z:pending.z};
    fx.emit('signal',{x:pending.x,y:sceneWorld.ground(pending.x,pending.z)+1.27,z:pending.z},.55);
@@ -482,8 +604,7 @@ function update(ts){
   if(frame++%3===0){
    const impact=harm>.22?((impactFrom?bearing(impactFrom).split(' ')[0]+' ':'')+'IMPACT'):'';
    updateReadout(s,bearing(s.target,s.routeDistance,s.alignment),impact,energy,reloading>0);
-   $('use').hidden=!s.prompt;
-   if(s.prompt)text('use',s.prompt+(mobile?'':' · E')+(s.progress>0&&s.progress<1?' '+Math.round(s.progress*100)+'%':''));
+
    $('reticle').classList.toggle('hit',hitFlash>0);
   }
   if(s.screen)slate(s.screen);
@@ -494,9 +615,18 @@ function update(ts){
  if(mode==='play')graphics.endFrame(ts);
 }
 document.addEventListener('keydown',e=>{
+ if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey)return;
+ if(e.code==='Escape'&&!$('optionsBody').hidden){
+  e.preventDefault();settings(false);$('optionsToggle').focus?.();return;
+ }
+ if(mode==='pause'&&e.code==='KeyP'&&!e.repeat&&$('optionsBody').hidden&&e.target?.tagName!=='SELECT'){
+  e.preventDefault();resume(e);return;
+ }
  if(mode==='play'&&['Space','ArrowLeft','ArrowUp','ArrowDown','ArrowRight'].includes(e.code))e.preventDefault();
- if((e.code==='Escape'||e.code==='KeyP')&&mode==='play'){e.preventDefault();slate('pause');return}
- if(mode==='play'){input.keys.add(e.code);if(e.code==='KeyF'&&!e.repeat)input.fireEdge=.19}
+ if((e.code==='Escape'||e.code==='KeyP')&&mode==='play'&&!e.repeat){e.preventDefault();slate('pause');return}
+ if(mode==='play'){
+  if(e.code==='KeyE'&&!e.repeat)input.useEdge=true;
+  input.keys.add(e.code);if(e.code==='KeyF'&&!e.repeat)input.fireEdge=.19}
 });
 document.addEventListener('keyup',e=>input.keys.delete(e.code));
 document.addEventListener('mousemove',e=>{if(mode==='play'&&document.pointerLockElement===canvasHost)aim(e.movementX,e.movementY)});
@@ -515,11 +645,30 @@ canvasHost.addEventListener('pointerdown',e=>{
   input.fire=true;input.fireEdge=.19;
   if(document.pointerLockElement===canvasHost)return;
  }
- if(input.look==null){input.look={id:e.pointerId,x:e.clientX,y:e.clientY};canvasHost.setPointerCapture(e.pointerId)}
+ if(input.look==null){input.look={id:e.pointerId,x:e.clientX,y:e.clientY};capturePointer(canvasHost,e)}
 });
-$('stick').addEventListener('pointerdown',e=>{input.move={id:e.pointerId,x:e.clientX,y:e.clientY};$('stick').setPointerCapture(e.pointerId);e.preventDefault()});
-$('fire').addEventListener('pointerdown',e=>{input.fire=true;input.fireEdge=.19;input.shoot={id:e.pointerId,x:e.clientX,y:e.clientY};$('fire').classList.add('held');$('fire').setPointerCapture(e.pointerId);e.preventDefault()});
-$('use').addEventListener('pointerdown',e=>{input.use=e.pointerId;input.working=true;$('use').setPointerCapture(e.pointerId);e.preventDefault()});
+function capturePointer(node,e){
+ // Firefox/WebView can revoke a pointer before capture. The window listeners
+ // still deliver its final up/cancel; a canceled contact is not a new action.
+ try{node.setPointerCapture?.(e.pointerId)}catch{}
+}
+function claim(e,owner){
+ if(mode!=='play'||owner!=null||(e.pointerType==='mouse'&&e.button!==0))return false;
+ e.preventDefault();
+ capturePointer(e.currentTarget,e);
+ return true;
+}
+$('stick').addEventListener('pointerdown',e=>{
+ if(claim(e,input.move))input.move={id:e.pointerId,x:e.clientX,y:e.clientY};
+});
+$('fire').addEventListener('pointerdown',e=>{
+ if(!claim(e,input.shoot))return;
+ input.fire=true;input.fireEdge=.19;input.shoot={id:e.pointerId,x:e.clientX,y:e.clientY};$('fire').classList.add('held');
+});
+$('use').addEventListener('pointerdown',e=>{
+ if($('use').hidden||!claim(e,input.use))return;
+ input.use=e.pointerId;input.working=input.useEdge=true;
+});
 window.addEventListener('pointermove',e=>{
  const p=e.pointerId,m=input.move;
  if(m?.id===p){const dx=e.clientX-m.x,dy=e.clientY-m.y,d=Math.max(1,Math.hypot(dx,dy)/32);input.mx=dx/d/32;input.my=dy/d/32;$('stick').querySelector('i').style.transform='translate(calc(-50% + '+(dx/d)+'px),calc(-50% + '+(dy/d)+'px))'}
@@ -533,12 +682,27 @@ function released(e){
  if(focusMouse===p&&(e.type!=='pointerup'||e.button===2))focusMouse=null;
  if(input.move?.id===p){input.move=null;input.mx=input.my=0;$('stick').querySelector('i').style.transform='translate(-50%,-50%)'}
  if(input.look?.id===p&&(e.pointerType!=='mouse'||e.type!=='pointerup'||(e.button==null||e.button===0)))input.look=null;
- if(input.shoot?.id===p||(e.pointerType==='mouse'&&(e.type!=='pointerup'||(e.button==null||e.button===0)))){input.fire=false;input.shoot=null;if(e.type==='pointercancel')input.fireEdge=0;$('fire').classList.remove('held')}
- if(input.use===p){input.use=null;input.working=false}
+ if(input.shoot?.id===p||(!input.shoot&&e.pointerType==='mouse'&&(e.type!=='pointerup'||(e.button==null||e.button===0)))){input.fire=false;input.shoot=null;if(e.type==='pointercancel')input.fireEdge=0;$('fire').classList.remove('held')}
+ if(input.use===p){input.use=null;input.working=false;if(e.type==='pointercancel')input.useEdge=false}
 }
 window.addEventListener('pointerup',released);window.addEventListener('pointercancel',released);window.addEventListener('lostpointercapture',released);
-window.addEventListener('blur',clearInput);window.addEventListener('resize',zoomSize);
-document.addEventListener('visibilitychange',()=>{staticSlate=null;renderBudget.reset();capturePressure.reset();edgeBudget?.reset()});
+// Pointer Events emits only a single pointerup at the END of a mouse chord.
+// Clear the released button independently so a held secondary cannot stick.
+window.addEventListener('mouseup',e=>{
+ if(e.button===2)focusMouse=null;
+ if(e.button===0&&input.shoot==null)input.fire=false;
+});
+function interrupt(){
+ if(mode==='play')pauseGame();
+ else clearInput();
+}
+window.addEventListener('blur',interrupt);
+window.addEventListener('pagehide',interrupt);
+window.addEventListener('resize',zoomSize);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)interrupt();
+ staticSlate=null;renderBudget.reset();capturePressure.reset();edgeBudget?.reset();
+});
 $('start').addEventListener('click',event=>{
  const selected=$('chapterSelect').value;
  if(selected!==(chapter?.id||''))return openChapter(selected);
@@ -552,7 +716,7 @@ $('focus').addEventListener('pointerdown',e=>{
  e.preventDefault();focusButton=!focusButton;syncFocus();
 });
 $('focus').addEventListener('click',e=>{
- if(mode!=='play'||e.detail!==0)return;
+ if(mode!=='play'||(e.detail!==0&&e.pointerType!=='mouse'))return;
  focusButton=!focusButton;syncFocus();
 });
 $('bodycam').addEventListener('click',()=>{bodycam=!bodycam;syncPresentation(true)});
@@ -563,22 +727,36 @@ $('bodycamQuietHud').addEventListener('click',()=>{if(!bodycam)return;quietHud=!
 function pauseGame(){
  if(mode==='play')slate('pause');
 }
+// A compatibility click may be retargeted to the newly revealed menu
+// under the same finger. Suppress only that contact, never a fresh tap.
+let pauseContact=null;
+document.addEventListener('pointerdown',()=>{pauseContact=null},true);
+document.addEventListener('click',event=>{
+ const contact=pauseContact;pauseContact=null;
+ if(!contact||mode!=='pause'||!event.detail)return;
+ if(Math.hypot(event.clientX-contact.x,event.clientY-contact.y)>32)return;
+ event.preventDefault();event.stopPropagation();
+},true);
 $('menu').addEventListener('pointerdown',event=>{
- if(event.pointerType!=='touch'&&event.pointerType!=='pen')return;
+ if(mode!=='play'||(event.pointerType!=='touch'&&event.pointerType!=='pen'))return;
+ pauseContact={x:event.clientX,y:event.clientY};
  event.preventDefault();
  pauseGame();
 });
 $('menu').addEventListener('click',pauseGame);
 $('mute').addEventListener('click',()=>{
  soundscape.setMuted(!soundscape.muted);
- $('mute').setAttribute('aria-pressed',String(soundscape.muted));
- text('mute',soundscape.muted?'SOUND OFF':'SOUND ON');
+ remember(audioKey,soundscape.muted);syncSound();
 });
 $('retry').addEventListener('click',event=>mode==='pause'?resume(event):begin(mode!=='win',event));$('reset').addEventListener('click',event=>begin(false,event));
 const startup=createSceneLoad(T,$,requestAnimationFrame);
 try{
  renderer=new T.WebGLRenderer({antialias:!mobile,alpha:false,powerPreference:'high-performance'});
- renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();ready=false;$('visuals').hidden=true;slate('title');startup.fail('Graphics paused. Reload this page to restart.');});
+ renderer.domElement.addEventListener('webglcontextlost',event=>{
+  event.preventDefault();ready=false;settings(false);$('visuals').hidden=true;slate('title');
+  $('continueGame').hidden=true;$('chapterSelect').value=chapter?.id||'';previewChapter();
+  startup.fail('Graphics paused. Reload this page to restart.');
+ });
  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
  renderer.shadowMap.enabled=!mobile;renderer.shadowMap.type=T.PCFSoftShadowMap;
  renderer.domElement.hidden=true;canvasHost.prepend(renderer.domElement);zoomSize();

@@ -71,3 +71,43 @@ test('Engine download failures replace the initial progress state, not the CTA',
   vm.runInNewContext(read('preflight.js'),{document:{getElementById:id=>nodes[id]}});
   onError();assert.equal(nodes.load.hidden,true);assert.match(nodes.state.textContent,/Engine unavailable.*Reload/);
 });
+
+test('Synchronous optional artwork failures are non-blocking, and readiness is scheduled only once',()=>{
+  const {start,state,boot,calls,frames,tasks}=fixture();
+  boot.prepared({...tasks,detail(){throw Error('unavailable optional scenery')}});
+  boot.prepared(tasks);
+  assert.equal(frames.length,1);
+  frames.shift()(22);
+  assert.deepEqual(calls,[['render',22,true],'begin']);
+  assert.equal(start.disabled,false);
+  assert.equal(state.textContent,'MISSION READY');
+});
+test('A slow load gives the player a retry action but never reloads automatically',()=>{
+  const read=file=>readFileSync(new URL('../dist/'+file,import.meta.url),'utf8');
+  const bootScript=read('preflight.js'), html=read('index.html');
+  assert.match(html,/<button id="loadRetry"[^>]*hidden[^>]*>RELOAD GAME<\/button>/i);
+  let timer,click,reloads=0,failed;
+  const nodes={
+    engine:{addEventListener(_name,fn){failed=fn}},
+    start:{disabled:true},load:{hidden:false},state:{},
+    loadRetry:{hidden:true,addEventListener(_name,fn){click=fn}}
+  };
+  vm.runInNewContext(bootScript,{
+    document:{getElementById:id=>nodes[id]},
+    window:{setTimeout(fn,delay){assert.equal(delay,9000);timer=fn},location:{reload(){reloads++}}}
+  });
+  timer();
+  assert.equal(nodes.loadRetry.hidden,false);
+  assert.equal(reloads,0);
+  click();
+  assert.equal(reloads,1);
+  const queue=[];
+  const boot=createSceneLoad(T,id=>nodes[id],fn=>queue.push(fn));
+  nodes.loadRetry.hidden=false;
+  boot.prepared({render(){},playable(){}});
+  queue.shift()(20);
+  assert.equal(nodes.loadRetry.hidden,true);
+  failed();
+  assert.equal(nodes.loadRetry.hidden,false);
+  assert.match(nodes.state.textContent,/Engine unavailable/);
+});

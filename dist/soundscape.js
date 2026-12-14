@@ -1,7 +1,20 @@
 // WHITE SILT / The wash, heard from inside the suit.
 // One small local bank avoids codec delays, network fetching and loop padding.
 // Credits for the location recordings are in assets/sfx/CREDITS.txt.
-import {clips} from './assets/sfx/bank.js';
+// Audio isn't a dependency of the first drawable frame. In the browser,
+// warm the optional bank alongside terrain only for an unmuted title. The
+// headless renderer has no loading screen and needs deterministic frame zero.
+let clips,loadingBank,bankAttempts=0;
+function warmBank(){
+  if(!loadingBank){
+    // Browsers may cache an unsuccessful module request. Give the next
+    // deliberate attempt one fresh URL, never a new fetch on every input.
+    const pending=bankAttempts++ ? import('./assets/sfx/bank.js?retry=1') : import('./assets/sfx/bank.js');
+    loadingBank=pending.then(bank=>{clips=bank.clips;return !!clips;},()=>false);
+  }
+  return loadingBank;
+}
+if(typeof document==='undefined')await warmBank();
 
 const clamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(hi,x));
 const STEPS=[7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
@@ -152,6 +165,17 @@ function createGraph(ctx,initialStrength){
   }
   function audio(key){
     if(buffer.has(key))return buffer.get(key);
+    if(key==='signal'){
+      // Two ceramic notes in one short mono buffer. Clearly pitched on phone
+      // speakers and distinct from the dull clicks during a hold.
+      const rate=24000,b=ctx.createBuffer(1,Math.round(rate*.212),rate),d=b.getChannelData(0);
+      for(let i=0;i<d.length;i++){
+        const t=i/rate,first=t<.083,dt=first?t:t-.083,phase=2*Math.PI*dt*(first?660:990);
+        const tail=first?.083-t:.212-t;
+        d[i]=(.66*Math.sin(phase)+.17*Math.sin(phase*2.026))*Math.exp(-21*dt)*Math.min(1,dt*230,tail*140);
+      }
+      buffer.set(key,b);return b;
+    }
     if(key==='squelch'){
       // A radio gate closing on a short burst of band-limited static.
       // Bake once; this is a normal, low-priority voice, not a fourth loop.
@@ -203,7 +227,25 @@ function createGraph(ctx,initialStrength){
   // allocated until first use. The safety ceiling remains after the blend.
   const sum=volume(1),dry=volume(1,ceiling);
   sum.connect(dry);
-  const fx=volume(1,sum),ambience=volume(1,sum);
+  // Keep a direct path for orientation and accessibility. In critical
+  // condition only, soften transients without muting their direction.
+  const direct=volume(1,sum),fx=volume(1,direct),ambience=volume(1,sum);
+  let fatigue=0,hush;
+  function condition(hp){
+    const amount=smooth(.35,.08,hp);
+    if(amount===fatigue)return;
+    if(!hush){
+      const low=ctx.createBiquadFilter();
+      low.type='lowpass';low.frequency.value=1130;low.Q.value=-2;
+      hush=volume(0,sum);
+      fx.connect(low);low.connect(hush);
+    }
+    // Crossfade only the direct effects path. Keep early reflections and
+    // ambience separate; never magnify the peak to announce low health.
+    fatigue=amount;
+    gainTo(direct.gain,1-.68*amount,.075);
+    gainTo(hush.gain,.63*amount,.075);
+  }
   function setBodycam(amount){
     if(strength===amount)return;
     if(!mic){
@@ -255,9 +297,17 @@ function createGraph(ctx,initialStrength){
     node.gain.cancelScheduledValues(time);
     node.gain.setTargetAtTime(0,time,.005);
   }
-  function retire(rec){
-    silence(rec.vol);
-    try{rec.src.stop(now()+.021)}catch{}
+  function retire(rec,hard=false){
+    const time=now();
+    // A delayed or frozen voice must never begin after a resume. Fade only
+    // sounds already playing; otherwise a whole stolen batch could leak out.
+    if(hard||rec.at>=time){
+      rec.vol.gain.cancelScheduledValues(time);
+      rec.vol.gain.value=0;
+      rec.src.stop(time);
+    }else{
+      silence(rec.vol);rec.src.stop(time+.021);
+    }
     voices.delete(rec);
   }
   function clip(key,level,panAt=0,speed=1,priority=1,delay=0,lowpass=0,endPan=null,blocked=0){
@@ -268,7 +318,7 @@ function createGraph(ctx,initialStrength){
       for(const v of voices){
         if(!oldest||v.priority<oldest.priority)oldest=v;
       }
-      if(oldest.priority>priority)return;
+      if(oldest.priority>priority||(oldest.priority===priority&&oldest.at===time))return;
       retire(oldest);
     }
     const width=1-.36*strength;
@@ -295,7 +345,7 @@ function createGraph(ctx,initialStrength){
       pos.pan.setValueAtTime(panAt,at);
       pos.pan.linearRampToValueAtTime(endPan,at+.165);
     }
-    const rec={src,vol,priority};voices.add(rec);
+    const rec={src,vol,priority,at};voices.add(rec);
     src.onended=()=>{
       voices.delete(rec);src.disconnect();filter?.disconnect();vol.disconnect();pos.disconnect();wash?.disconnect();
     };
@@ -316,10 +366,11 @@ function createGraph(ctx,initialStrength){
     loop('drift',.961,-.69,0);loop('drift',1.036,.69,5.7);
     loop('fan',.91,0,0,body);
   }
-  function stop(){
-    for(const v of voices)retire(v);
-    for(const L of loops){silence(L.vol);L.src.stop(now()+.026)}
+  function stop(hard=false){
+    for(const v of voices)retire(v,hard);
+    for(const L of loops){silence(L.vol);L.src.stop(now()+(hard?0:.026))}
     loops.length=0;
+    condition(1);
   }
   function beds(t,indoors,generator,pitch,bearing,opening,cutoff,wind=1,drive=0){
     if(!loops.length)return;
@@ -350,12 +401,12 @@ function createGraph(ctx,initialStrength){
     gainTo(main.gain,active?.94:0,active?.015:.008);
   }
   setBodycam(initialStrength);
-  return {clip,start,stop,beds,audible,setBodycam,transient};
+  return {clip,start,stop,beds,audible,setBodycam,transient,condition};
 }
 
-export function createSoundscape({muted=false,contextFactory=null,sector=null,open=null}={}){
+export function createSoundscape({muted=false,contextFactory=null,sector=null,open=null,onStatus=null}={}){
   const mix=Object.hasOwn(sectorMix,sector)?sectorMix[sector]:null;
-  let ctx,graph,playing=false,disposed=false,hidden=false;
+  let ctx,graph,active=false,playing=false,disposed=false,hidden=false;
   let prev=null,actors=new Map(),nextStep=.36,foot=-1,lastSpeed=0,sinceTick=0;
   let nextAir=3.3,effort=0,breath=0,elapsed=0,listener={x:0,z:6,heading:0};
   let nextTurn=0,fabricCooldown=0,lastPass=0;
@@ -366,69 +417,152 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
   }
   const variants=new Map();
   const doc=globalThis.document;
-  let observer=false;
+  let observer=false,lastStatus,waiting=false,bankFailed=false,pendingResume=0;
+  if(!muted&&!clips)prepareBank();
+  function prepareBank(){
+    if(waiting||clips||disposed)return;
+    if(bankFailed&&bankAttempts<2)loadingBank=null;
+    if(bankFailed&&bankAttempts>=2)return;
+    waiting=true;
+    warmBank().then(ok=>{
+      waiting=false;bankFailed=!ok;
+      if(disposed)return;
+      if(ok&&wanted()&&running())activate();
+      report();
+    });
+  }
   function choose(kind,n=3){
     let v=Math.floor(Math.random()*n);
     if(variants.get(kind)===v)v=(v+1+Math.floor(Math.random()*(n-1)))%n;
     variants.set(kind,v);
     return kind+v;
   }
-  function audible(){return !!graph&&playing&&!hidden&&!muted&&!disposed}
+  function wanted(){return playing&&!hidden&&!muted&&!disposed}
+  function running(){return !!ctx&&(ctx.state==null||ctx.state==='running')}
+  function audible(){return active&&wanted()&&running()}
+  function status(){
+    if(muted)return 'muted';
+    if(!wanted())return 'idle';
+    if(waiting&&ctx)return 'loading';
+    return audible()?'ready':'blocked';
+  }
+  function report(){
+    const value=status();
+    if(lastStatus===value)return;
+    lastStatus=value;onStatus?.(value);
+  }
+  function silence(){
+    active=false;graph?.audible(false);graph?.stop(!running());
+    actors.clear();sinceTick=0;
+  }
+  function release(){
+    const old=ctx;
+    ctx=graph=null;active=false;pendingResume=0;
+    old?.removeEventListener?.('statechange',device);
+    if(old&&old.state!=='closed')try{old.close?.()?.catch?.(()=>{})}catch{}
+  }
+  function activate(){
+    if(active||!wanted()||!running()||!clips)return;
+    try{
+      if(!graph)graph=createGraph(ctx,micStrength);
+      graph.start();graph.audible(true);active=true;
+    }catch{release()}
+  }
+  function device(){
+    if(disposed||!ctx)return;
+    if(ctx.state==='closed')release();
+    else if(!running())silence();
+    else activate();
+    report();
+  }
   function visibility(){
     hidden=!!doc?.hidden;
-    graph?.audible(audible());
-    if(!hidden&&playing&&!muted)unlock();
+    if(hidden)silence();
+    else if(wanted())unlock();
+    report();
+  }
+  function retry(event){
+    if(!wanted()||audible()||event.repeat)return;
+    unlock();
+  }
+  function observe(){
+    if(observer||!doc?.addEventListener)return;
+    observer=true;
+    doc.addEventListener('visibilitychange',visibility);
+    doc.addEventListener('pointerup',retry,true);
+    doc.addEventListener('keydown',retry,true);
   }
   function unlock(){
+    // The user gesture must activate the device now, not in a .then() after
+    // the download. No clip sources are scheduled on a non-running clock.
     try{
+      if(ctx?.state==='closed')release();
       if(!ctx){
         const AC=globalThis.AudioContext||globalThis.webkitAudioContext;
-        if(!contextFactory&&!AC)return false;
-        ctx=contextFactory?contextFactory():new AC();
+        if(contextFactory||AC){
+          ctx=contextFactory?contextFactory():new AC();
+          ctx.addEventListener?.('statechange',device);
+        }
       }
-      if(ctx.state==='suspended'||ctx.state==='interrupted')ctx.resume?.()?.catch?.(()=>{});
-      if(!graph)graph=createGraph(ctx,micStrength);
-      if(!observer&&doc?.addEventListener){
-        doc.addEventListener('visibilitychange',visibility);
-        observer=true;
+      if(ctx&&!running()&&pendingResume<2){
+        const owner=ctx;
+        const ready=owner.resume?.();
+        if(ready?.then){
+          pendingResume++;
+          const settled=()=>{
+            if(ctx!==owner||disposed)return;
+            pendingResume--;
+            activate();
+            report();
+          };
+          ready.then(settled,settled);
+        }
       }
-      graph.start();graph.audible(audible());
-      return true;
+      prepareBank();activate();
     }catch{
       // A disabled audio device must never block starting a mission.
-      try{ctx?.close?.()?.catch?.(()=>{})}catch{}
-      graph=ctx=null;
-      return false;
+      release();
     }
+    report();return audible();
   }
   function start(reset=false){
     if(disposed)return false;
     if(reset){
       prev=null;actors.clear();variants.clear();nextStep=.36;foot=-1;
       sinceTick=elapsed=lastSpeed=effort=breath=nextTurn=fabricCooldown=lastPass=0;
-      nextAir=3.3;nextRadio=nextPose=0;graph?.stop();
+      nextAir=3.3;nextRadio=nextPose=0;active=false;graph?.stop(!running());
     }
-    hidden=!!doc?.hidden;playing=true;
-    return !muted&&!hidden&&unlock();
+    hidden=!!doc?.hidden;playing=true;observe();
+    if(wanted())return unlock();
+    report();return false;
   }
   function stop(reason){
     if(disposed)return;
     const terminal=audible()&&(reason==='win'||reason==='fail');
-    playing=false;graph?.stop();
-    if(terminal)graph.clip(reason==='win'?'lift':'lost',.61,0,1,6);
-    else graph?.audible(false);
+    playing=active=false;
+    if(terminal){
+      graph.stop();
+      graph.clip(reason==='win'?'lift':'lost',.61,0,1,6);
+    }else silence();
+    report();
   }
   function setMuted(on){
+    if(disposed)return;
     muted=!!on;
-    if(muted){graph?.audible(false);graph?.stop()}
-    else if(playing&&!hidden)unlock();
+    if(muted)silence();
+    else if(wanted())unlock();
+    else prepareBank();
+    report();
   }
   function dispose(){
     if(disposed)return;
     stop();disposed=true;
-    if(observer)doc?.removeEventListener?.('visibilitychange',visibility);
-    try{ctx?.close?.()?.catch?.(()=>{})}catch{}
-    ctx=graph=null;actors.clear();variants.clear();
+    if(observer){
+      doc.removeEventListener?.('visibilitychange',visibility);
+      doc.removeEventListener?.('pointerup',retry,true);
+      doc.removeEventListener?.('keydown',retry,true);
+    }
+    release();actors.clear();variants.clear();
   }
   function pan(x,z){
     const a=listener.heading||0,dx=x-listener.x,dz=z-listener.z;
@@ -532,7 +666,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
       nextTurn=0;fabricCooldown=.59;
     }
     lastSpeed=speed;
-    const tired=clamp((speed-2.5)/2.6)+clamp(.52-s.hp/Math.max(s.maxHp,1));
+    const tired=clamp((speed-2.5)/2.6)+clamp(.52-(s.hp??100)/Math.max(s.maxHp??100,1));
     effort=clamp(effort+(tired>.2?tired*.38:-.24)*dt);
     breath-=dt;
     if(breath<=0&&(effort>.5||(micStrength>.01&&elapsed>2.7))){
@@ -548,7 +682,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
         if(m.userData?.id===a.id){step=m.userData.footstep;break}
       }
       if(!old){
-        old={x:a.x,z:a.z,stamp:step,moved:0,wake:a.wake??1,landed:false};
+        old={x:a.x,z:a.z,stamp:step,moved:0,wake:a.wake??1,landed:a.hp<=0&&a.fallen>=.77};
         actors.set(a.id,old);
       }
       const d=distance(a);
@@ -617,11 +751,27 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
       nextAir=elapsed+5.4+Math.random()*5.9;
     }
   }
+  function sectorSounds(s,p){
+    if(!prev||s.screen)return;
+    if(s.cleared>prev.cleared){
+      spatial('online',prev.station||p,.37,1.02,4);
+      return;
+    }
+    if(s.action==='lift'&&prev.countdown>0&&s.remaining===0)
+      graph.clip('signal',.155,0,.73,4);
+    if(s.stationId!==prev.stationId||s.action!==prev.action)return;
+    // React to the simulation's actual window edges, never a changing
+    // caption or a wall-clock timeout. Muted frames consume the edges too.
+    const heat=s.action==='heat'&&prev.progress<.5&&s.progress>=.5&&s.progress<=.85;
+    const pulse=s.action==='pulse'&&s.windowOpen&&!prev.windowOpen;
+    if(heat||pulse)graph.clip('signal',.159,0,heat?.86:1,4);
+  }
   function update(dt,p,s,cast,stepPulse,remaining=0,focus=0){
     if(!playing||disposed||!s||!p||!Number.isFinite(dt))return;
     listener=p;dt=clamp(dt,0,.25);
     if(audible()){
       elapsed+=dt;sinceTick-=dt;
+      graph.condition(Number.isFinite(s.hp)&&s.maxHp>0?s.hp/s.maxHp:1);
       if(!prev||sinceTick<=0){
         if(mix){
           const at=s.station||{x:0,z:-8};
@@ -658,7 +808,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
         nextRadio=elapsed+1.2;
       }
       if(mix){
-        if(prev&&s.cleared>prev.cleared)spatial('online',prev.station||p,.37,1.02,4);
+        sectorSounds(s,p);
         if(elapsed>=nextAir){
           const side=nextAir%2<1?1:-1;
           spatial(mix.accent,{x:p.x+4.6*side,z:p.z-4},.06+mix.motor*.18,mix.rate+.22,1);
@@ -669,8 +819,9 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
     if(!prev)prev={};
     prev.x=p.x;prev.z=p.z;prev.heading=p.heading||0;
     prev.remaining=remaining;prev.focus=focus;
+    prev.windowOpen=s.windowOpen;prev.countdown=s.remaining;prev.action=s.action;prev.stationId=s.stationId;
     prev.caption=s.caption;prev.cleared=s.cleared;prev.station=s.station;prev.phase=s.phase;prev.stage=s.stage;prev.progress=s.progress;
     prev.open=s.total>0&&s.cleared>=s.total&&(s.stage==='gate'||s.stage==='done');
   }
-  return {start,stop,cue,update,setBodycam,setMuted,get muted(){return muted},dispose};
+  return {start,stop,cue,update,setBodycam,setMuted,get muted(){return muted},get status(){return status()},dispose};
 }

@@ -72,9 +72,9 @@ function staticBatch(T,mesh){
 // Terrain already has row-major triangles. Keep them in their existing
 // relative order; skip contiguous strips only if the entire strip misses.
 // Vertex data and all game-space height/collision functions are untouched.
-function staticFloor(T,mesh){
+function staticIndex(T,mesh,stride=8*6){
   const geo=mesh.geometry,index=geo.index;
-  const stride=16*6, n=Math.ceil(index.count/stride);
+  const n=Math.ceil(index.count/stride);
   const src=index.array.slice(), points=geo.attributes.position;
   const bounds=new Float32Array(n*6), slots=new Uint32Array(n);
   const box=new T.Box3(),v=new T.Vector3();
@@ -108,17 +108,32 @@ function staticFloor(T,mesh){
 
 export function installMobileVisibility(T,scene,camera){
   const chunks=[],clip=new T.Matrix4(),last=new T.Matrix4(),frustum=new T.Frustum();
+  // Only the permanently bolted parts. Doors, lever and rotor must keep
+  // their animated transforms, timers and mutable per-instance colours.
+  const fixed=new Set(['Service plinth and relay cabinet','Signal mast and cable',
+    'Bent steel cable trays / louvres / pipe hangers','Insulated return, risers and flexible conduit',
+    'Breaker detail','Conduit and hinge','Hoist grid and steelwork',
+    'Hoist guylines, sheaves and protected ladder','Chamfered breaker enclosure']);
+  const leaves=new Set(['Wind broken spruce','Drowned gorse and bracken',
+    'Works / breakline spruce','Works / seam grass']);
   scene.updateMatrixWorld(true);
   scene.traverse(obj=>{
     const original=obj.parent?.name==='White Silt / the wash';
     const sector=obj.parent?.name?.startsWith('Outer works / ');
+    if(obj.isInstancedMesh&&obj.parent?.parent?.name==='Wash plant • service stations'&&fixed.has(obj.name)){
+      chunks.push(staticBatch(T,obj));return;
+    }
     if(!original&&!sector)return;
     if(obj.isInstancedMesh&&obj.count>=30&&obj.name!=='Works / rotor'&&
        !obj.material.transparent&&(original||obj.name.startsWith('Works / '))){
       chunks.push(staticBatch(T,obj));
     }
     if(obj.geometry?.index&&(obj.name==='Wet aggregate, silt and slush'||obj.name==='Works / frozen aggregate')){
-      chunks.push(staticFloor(T,obj));
+      chunks.push(staticIndex(T,obj));
+    }else if(obj.geometry?.index&&leaves.has(obj.name)){
+      chunks.push(staticIndex(T,obj,12)); // paired, intersecting atlas cards
+    }else if(sector&&obj.geometry?.index&&obj.name.startsWith('Ground traces / ')){
+      chunks.push(staticIndex(T,obj,48));
     }
     // Both distant sky shaders explicitly write clip.xyww. Draw them at
     // clear depth after the opaque world so covered sky samples can fail
@@ -132,6 +147,24 @@ export function installMobileVisibility(T,scene,camera){
   });
   const before=scene.onBeforeRender;
   let clipped=false;
+  // The optional rock cuts arrive asynchronously. Their UV and index data
+  // were shared for desktop. Each phone view needs a private, mutable index
+  // for each cut, otherwise clipping one cut would corrupt the other two.
+  function cuts(group){
+    if(group.name!=='Inlet • water-cut outcrops')return;
+    group.updateWorldMatrix(true,true);
+    for(const cut of group.children){
+      if(!cut.isMesh||!cut.geometry.index)continue;
+      cut.geometry.setIndex(cut.geometry.index.clone());
+      chunks.push(staticIndex(T,cut,24*3));
+    }
+    last.elements[0]=NaN; // process an unchanged view on the next draw
+    scene.removeEventListener('childadded',onAdded);
+  }
+  function onAdded({child}){cuts(child)}
+  const ready=scene.getObjectByName('Inlet • water-cut outcrops');
+  if(ready)cuts(ready);
+  else scene.addEventListener('childadded',onAdded);
   scene.onBeforeRender=function(renderer,world,eye,target){
     before?.call(this,renderer,world,eye,target);
     // A puddle sees a different view. Shadow casters outside the player's

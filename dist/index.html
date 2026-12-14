@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111921"><meta name="description" content="BLACKGLASS: White Silt. An original stormbound first-person campaign slice.">
-<meta name="white-silt-build" content="v25">
+<meta name="white-silt-build" content="v26">
 <title>BLACKGLASS / White Silt</title><link rel="stylesheet" href="./screen.css"></head><body>
 <main id="world" aria-label="White Silt game"><div id="film"></div><div id="captureCrack" aria-hidden="true"></div><div id="fall"></div></main>
 <section id="hud" aria-label="Mission status" hidden>
@@ -25,21 +25,32 @@
 <div id="controls"><button id="focus" type="button" aria-label="Toggle focus" aria-pressed="false">FOCUS</button><button id="stick" aria-label="Move"><i></i></button><button id="fire" aria-label="Fire or drag to aim"><i></i><span>FIRE</span></button></div>
 </section>
 <section id="cover" class="plate" aria-label="White Silt title">
-<div class="tag">BLACKGLASS <span>FIELD RECORD · 01 · V25</span></div>
+<div id="titleBrief" class="briefPage">
+<div class="tag">BLACKGLASS <span>FIELD RECORD · 01 · V26</span></div>
 <h1>WHITE<br><em>SILT</em></h1>
 <p id="synopsis">The quarry alarms died in the storm. Reach the relay, restore the lift, and get the crew out.</p>
-<p id="chapterBadge" hidden></p>
-<div class="chapterRow"><label for="chapterSelect">Level</label><select id="chapterSelect"><option value="">Original Field Record</option></select><button id="chapterGo" type="button">LOAD</button></div>
+<p id="chapterBadge" aria-live="polite" hidden></p>
+<div class="chapterRow"><label for="chapterSelect">Level</label><select id="chapterSelect"><option value="">Original Field Record</option></select></div>
 <div id="titleActions" class="menuRow">
   <button id="continueGame" type="button" hidden>RESUME</button>
+  <button id="chapterGo" type="button" hidden>LOAD LEVEL</button>
   <button id="start" disabled>BEGIN MISSION</button>
 </div>
 <div id="startup">
   <output id="state" aria-live="polite" aria-atomic="true">Loading engine…</output>
   <progress id="load" aria-label="Scene preparation"></progress>
+  <button id="loadRetry" type="button" hidden>RELOAD GAME</button>
 </div>
-<div class="hint"><span>TOUCH</span> Move · drag to look · FIRE · FOCUS<br><span>KEYBOARD</span> WASD · mouse · E to act · Q to focus<span class="debugHint"> · F3 stats</span></div>
+<div class="hint"><span class="touchHint"><b>TOUCH</b> Left pad to move · drag to look<br>Tap FOCUS · hold or drag FIRE</span><span class="keyboardHint"><b>KEYS</b> WASD · mouse or F · Q focus · E interact<br>Shift to sprint · P pause · F3 stats</span></div>
+</div>
 <div id="visuals" role="group" aria-label="Game settings" hidden>
+  <div class="menuRow" id="optionsBar">
+    <button id="optionsToggle" class="muted" type="button" aria-controls="optionsBody" aria-expanded="false">SETTINGS</button>
+    <button id="mute" class="muted" type="button" aria-label="Mute game sound" aria-pressed="false">SOUND ON</button>
+  </div>
+  <span id="audioNotice" role="status" hidden></span>
+  <div id="optionsBody" hidden>
+  <h3>Display &amp; controls</h3>
   <div class="qualityRow">
     <label for="quality">Quality</label>
     <select id="quality" aria-describedby="renderStatus">
@@ -56,40 +67,46 @@
   </label>
   <div id="renderStatus" role="status"></div>
   <div class="captureSettings">
-    <button id="bodycam" type="button" aria-pressed="false">FIELD CAM</button>
+    <button id="bodycam" type="button" aria-label="Use Bodycam instead of Field Cam" aria-pressed="false">FIELD CAM</button>
     <button id="bodycamHud" type="button" aria-label="Show Bodycam recording overlay" aria-pressed="true" disabled>REC ON</button>
   </div>
+  <span id="cameraNotice" role="status" hidden></span>
   <button id="bodycamQuietHud" class="captureUiOption" type="button" aria-label="Minimal Bodycam HUD" aria-pressed="false" disabled>HUD: STANDARD</button>
   <label class="lightRow cameraRow captureStrengthRow" for="bodycamStrength">Camera FX
     <input id="bodycamStrength" aria-label="Bodycam strength" type="range" min="0" max="1" step="0.01" value="0.86" disabled>
     <span id="bodycamStrengthValue" aria-hidden="true">86%</span>
   </label>
   <label class="lightRow cameraRow" for="bodycamDeadzone">Bodycam float
-    <input id="bodycamDeadzone" type="range" min="0" max="1" step="0.01" value="0.42" disabled>
+    <input id="bodycamDeadzone" type="range" min="0" max="1" step="0.01" value="0.57" disabled>
+    <span id="bodycamDeadzoneValue" aria-hidden="true">57%</span>
   </label>
   <label id="lookRow" class="lightRow" for="touchLook" hidden>Touch look
     <input id="touchLook" aria-label="Touch look sensitivity" type="range" min="0.6" max="1.6" step="0.1" value="1">
     <span id="touchLookValue" aria-hidden="true">1.0×</span>
   </label>
   <span id="lookNotice" role="status" hidden>Touch look applies to this session only.</span>
+  <span id="saveNotice" role="status" hidden>Changes apply to this session only.</span>
+  </div>
 </div>
 </section>
 <section id="end" class="plate" aria-label="Mission menu" hidden>
+ <div id="runBrief" class="briefPage">
  <div class="tag">BLACKGLASS <span>WHITE SILT</span></div>
  <h2 id="endTitle"></h2><p id="endSummary"></p>
+ <p id="runDetail" hidden></p>
+ <button id="campaignNext" type="button" hidden>NEXT SECTOR</button>
  <div class="menuRow">
-   <button id="retry"></button>
+   <button type="button" id="retry" aria-describedby="endTitle endSummary runDetail"></button>
    <button id="campaignMenu" class="muted" type="button">MAIN MENU</button>
  </div>
- <button id="campaignNext" hidden>NEXT SECTOR</button>
+
  <div class="chapterRow" id="switchLevel">
    <label for="pauseSelect">Level</label>
    <select id="pauseSelect" aria-label="Select a level"><option value="">Original Field Record</option></select>
    <button id="pauseLoad" type="button">LOAD</button>
+   <button id="reset" type="button" class="muted">RESTART</button>
  </div>
- <div class="menuRow">
-   <button id="reset" class="muted">RESTART</button>
-   <button id="mute" class="muted" aria-pressed="false">SOUND ON</button>
+ <p id="switchNotice" role="status" hidden></p>
  </div>
 </section>
 <script defer src="./preflight.js"></script>
