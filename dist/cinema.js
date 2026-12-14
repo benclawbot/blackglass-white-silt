@@ -1024,7 +1024,7 @@ export function installCinema(T, scene, renderer, world) {
   scatter.build();
   scene.add(group);
   return {
-    bindForeground,
+    bindForeground,captureLights:lamps,
     setQuality(options={}){
       probeEnabled.value=options.probe===false||options.preset==='low'?0:1;
       return {...sun.setQuality(options),probe:probeEnabled.value===1};
