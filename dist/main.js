@@ -21,6 +21,7 @@ import { installMobileVisibility } from './mobile-visibility.js';
 import { createMobileEdges, createEdgeBudget } from './mobile-edges.js';
 import { createSceneLoad } from './scene-load.js';
 import { installGraphicsRecovery } from './graphics-recovery.js';
+import { retryCopy, cycleDialog } from './menu-flow.js';
 import { createPresentationRig } from './presentation-rig.js';
 import { createPresentationLens, allowLens, allowMobileLens } from './presentation-lens.js';
 import { captureFov, captureStrength, createCapturePressure, createCaptureGpuMeter, updateMeter, captureClock } from './bodycam-pipeline.js';
@@ -36,6 +37,9 @@ const audioKey='blackglass:white-silt:muted:1';
 const originalBrief=$('synopsis').textContent;
 const currentBrief=briefFor(CAMPAIGN_LEVELS,chapterIndex,originalBrief);
 text('captureId','WS / '+currentBrief.number);
+// One local poster replaces the stock quarry background during warm-up.
+// The selected name stays visible through the first composited frame.
+$('world').style.backgroundImage='url("'+currentBrief.picture+'")';
 const titleStill=posterSurface($('titlePreview'),()=>document.createElement('img'));
 const menuStill=posterSurface($('switchStill'),()=>document.createElement('img'));
 let switching=false;
@@ -82,11 +86,12 @@ function previewChapter(){
  const record=best[entry?.id||'field'];
  if(record)badge.push('Best '+routeClock(record));
  if(sessionOnly)badge.push('This session only');
- text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V28');
- const [firstLine,...rest]=different?info.name.toUpperCase().split(' '):['WHITE','SILT'];
+ text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V29');
+ const named=different||!!entry;
+ const [firstLine,...rest]=named?info.name.toUpperCase().split(' '):['WHITE','SILT'];
  text('headline',firstLine);text('headlineTail',rest.join(' '));
  text('placeName',info.location);text('modeName',info.task);
- $('siltTitle').classList.toggle('alternate',different);
+ $('siltTitle').classList.toggle('alternate',named);
  $('titlePreview').hidden=!different;
  titleStill(different?info.picture:'');
  const first=nextSector(CAMPAIGN_LEVELS,completed,-1);
@@ -145,7 +150,7 @@ for(const picker of [$('chapterSelect'),$('pauseSelect')]){
  }
  picker.value=chapter?.id||'';
 }
-markSectors();previewChapter();
+markSectors();previewChapter();$('browse').hidden=false;
 $('briefPrev').addEventListener('click',()=>browse(-1));
 $('briefNext').addEventListener('click',()=>browse(1));
 $('switchCancel').addEventListener('click',cancelPreview);
@@ -170,7 +175,7 @@ $('campaignMenu').addEventListener('click',()=>{
  (held?$('continueGame'):$('chapterSelect')).focus?.({preventScroll:true});
 });
 $('continueGame').addEventListener('click',event=>{
- if(!ready||mode!=='title'||$('continueGame').hidden)return;
+ if(!ready||document.hidden||mode!=='title'||$('continueGame').hidden)return;
  cover.hidden=true;mode='pause';resume(event);
 });
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -284,11 +289,16 @@ function settings(open){
  end.classList.toggle('configuring',open);
  $('optionsBody').hidden=!open;showPanel();
  $('optionsToggle').setAttribute('aria-expanded',String(open));
+ $('optionsToggle').setAttribute('aria-label',open?'Back to '+(mode==='title'?'title':'mission menu'):'Settings');
+ end.setAttribute('aria-label',open?'Display and controls':'Mission menu');
  text('optionsToggle',open?'‹ BACK':'SETTINGS');
  $('visuals').classList.toggle('expanded',open);
  cover.scrollTop=end.scrollTop=$('optionsBody').scrollTop=0;
 }
-$('optionsToggle').addEventListener('click',()=>settings($('optionsBody').hidden));
+$('optionsToggle').addEventListener('click',()=>{
+ settings($('optionsBody').hidden);
+ $('optionsToggle').focus?.({preventScroll:true});
+});
 motionPref.addEventListener?.('change',event=>{
  quiet=event.matches;rig.reset();syncPresentation();
  if(quiet){gait=lean=followYaw=followPitch=0;lens?.reset()}
@@ -397,6 +407,7 @@ function begin(checkpoint=false,event){
  updateAction(state);
  $('reticle').classList.remove('hit');
  $('fall').style.opacity='0';
+ canvasHost.focus?.({preventScroll:true});
  if(!mobile||event?.pointerType==="mouse")lockLook(event);
 }
 function refreshEnding(){
@@ -424,7 +435,7 @@ function showRoute(c,win){
  }
  text('routeTitle',win?'ROUTE COMPLETE':'FIELD LOG');
  text('runClock',[routeClock(seconds),improved&&previous?'New best':previous&&'Best '+routeClock(previous)].filter(Boolean).join(' · '));
- let hint=c.caption||chapter?.brief||originalBrief;
+ let hint=c.screen==='fail'?retryCopy(chapter,c).detail:c.caption||chapter?.brief||originalBrief;
  if(win){
   hint='';
   if(c.bonus&&chapter?.id==='beacon')hint='Dawn ending · Three beacons lit.';
@@ -443,7 +454,7 @@ function slate(next){
  cover.hidden=true;end.hidden=false;
  const c=mission.state;
  text('endTitle',next==='pause'?'PAUSED':next==='win'?(chapter?'SECTOR CLEAR':'LIFT AWAY'):'SIGNAL LOST');
- text('endSummary',next==='pause'?(chapter?chapter.title:'Original Field Record'):next==='win'?(chapter?(c.ending||chapter.ending||(chapterIndex===CAMPAIGN_LEVELS.length-1?'The final beacon is lit. The quarry crew is clear.':'All stations complete. The route is open to the next sector.')):'The last crew is clear of the basin.'):'Retry from the last completed section.');
+ text('endSummary',next==='pause'?(chapter?chapter.title:'Original Field Record'):next==='win'?(chapter?(c.ending||chapter.ending||(chapterIndex===CAMPAIGN_LEVELS.length-1?'The final beacon is lit. The quarry crew is clear.':'All stations complete. The route is open to the next sector.')):'The last crew is clear of the basin.'):retryCopy(chapter,c).summary);
  const win=next==='win';
  if(win){
   restoreRecords();restoreCompleted();
@@ -460,7 +471,7 @@ function slate(next){
   text('runDetail','Section '+(c.phase+1)+' / '+(c.phaseCount??3)+' · '+c.objective);
  }
  $('runDetail').hidden=false;
- text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':'RETRY CHECKPOINT');
+ text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':retryCopy(chapter,c).action);
  $('reset').hidden=next==='win';
  $('pauseSelect').value=chapter?.id||'';
  previewSwitch();
@@ -474,6 +485,7 @@ function resume(event){
  shownObjective='';
  updateReadout(state,bearing(state.target,state.routeDistance,state.alignment),'',energy,reloading>0);
  hud.hidden=false;end.hidden=true;soundscape.start();
+ canvasHost.focus?.({preventScroll:true});
  if(!mobile||event?.pointerType==="mouse")lockLook(event);
 }
 function path(x,z,r=.24){
@@ -583,7 +595,7 @@ function captureLight(dt){
  optical.flarePower+=(best-optical.flarePower)*-Math.expm1(-dt*8);
  updateMeter(optical,dt,captureTheme[0]+best*.57,captureTheme[1]+best*.18);
 }
-function draw(dt,edges=false){
+function draw(dt,ts,elapsed){
  if(mode!=='play')graphics.setLens?.(false);
  sceneWorld.update?.(dt,time,mission.state);
  setpiece.update(dt,time,mission.state);
@@ -617,6 +629,10 @@ function draw(dt,edges=false){
    camera.translateX(p.shakeX);camera.translateY(p.shakeY);camera.rotateZ(p.shakeRoll);
  }
  camera.updateMatrixWorld();camera.getWorldDirection(cameraDirection);
+ // Mobile presentation has a single optional pass. A lens draw owns it;
+ // don't issue GPU timer queries or credit lens time to the AA budget.
+ const edges=ts!==undefined&&edgeBudget?.begin(ts,elapsed,
+   !canUseLens&&ready&&play&&!document.hidden&&renderBudget.edgeEligible()&&mobileEdges.fits());
  const probe=canUseLens&&!mobile&&pixels<=2100000&&captureGpu?.prime()===true;
  water.update(camera,time,quiet,mobile,renderBudget.pressured()||$('quality').value==='low');
  renderer.autoClear=true;
@@ -661,20 +677,21 @@ function draw(dt,edges=false){
   $('captureCrack').style.opacity=capture&&(!fullCapture||mobile)?String(lensDamage*strength*.62):'0';
  }
 }
-let actionLabel='',actionPercent=-1;
+let actionLabel='',actionPercent=-1,actionReady=false;
 function updateAction(s){
  const prompt=s.prompt||'',button=$('use');
  if(!prompt){
   if(!button.hidden)button.hidden=true;
-  actionLabel='';actionPercent=-1;
+  actionLabel='';actionPercent=-1;actionReady=false;
   return;
  }
  const percent=Math.round(clamp(s.progress||0,0,1)*100);
- if(actionLabel===prompt&&percent===actionPercent)return;
- actionLabel=prompt;actionPercent=percent;
+ const available=prompt==='RELEASE'||s.windowOpen===true;
+ if(actionLabel===prompt&&percent===actionPercent&&actionReady===available)return;
+ actionLabel=prompt;actionPercent=percent;actionReady=available;
  button.hidden=false;
  button.style.setProperty?.('--completion',percent+'%');
- button.classList.toggle('ready',prompt==='RELEASE'||s.windowOpen===true);
+ button.classList.toggle('ready',available);
  text('use',prompt+(mobile?'':' · E')+(percent>0&&percent<100?' '+percent+'%':''));
 }
 function update(ts){
@@ -744,13 +761,13 @@ function update(ts){
   }
   if(s.screen)slate(s.screen);
  }
- const edges=edgeBudget?.begin(ts,elapsed,ready&&mode==='play'&&!document.hidden&&renderBudget.edgeEligible()&&mobileEdges.fits());
  graphics.beginFrame();
- try{draw(dt,edges)}finally{edgeBudget?.end()}
+ try{draw(dt,ts,elapsed)}finally{edgeBudget?.end()}
  if(mode==='play')graphics.endFrame(ts);
 }
 document.addEventListener('keydown',e=>{
  if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey)return;
+ if(e.code==='Tab'&&!end.hidden){cycleDialog(e,end,document.activeElement);return}
  if(e.code==='Escape'&&!$('optionsBody').hidden){
   e.preventDefault();settings(false);$('optionsToggle').focus?.();return;
  }
@@ -841,6 +858,7 @@ function interrupt(){
 }
 window.addEventListener('blur',interrupt);
 window.addEventListener('pagehide',interrupt);
+document.addEventListener('freeze',interrupt);
 window.addEventListener('pageshow',event=>{
  if(!event.persisted)return;
  // Native controls and storage may have changed while a second sector ran.
@@ -903,15 +921,42 @@ $('retry').addEventListener('click',event=>mode==='pause'?resume(event):begin(mo
 const startup=createSceneLoad(T,$,requestAnimationFrame);
 try{
  renderer=new T.WebGLRenderer({antialias:!mobile,alpha:false,powerPreference:'high-performance'});
+ // The title can contain a live, parked run. Snapshot the visible menu,
+ // not another copy of the simulation, and never resume play on restore.
+ function captureMenu(){
+  return {screen:mode,held:!$('continueGame').hidden,settings:!$('optionsBody').hidden,
+   selected:$(mode==='title'?'chapterSelect':'pauseSelect').value,
+   focus:document.activeElement?.id};
+ }
+ function restoreMenu(before){
+  $('browse').hidden=false;
+  if(mode==='title'){
+   $('continueGame').hidden=!before.held;
+   $('chapterSelect').value=before.selected;previewChapter();
+  }else{
+   if(before.screen!=='play'){
+    $('pauseSelect').value=before.selected;previewSwitch();
+   }
+   if(mode==='pause')text('endSummary',(chapter?.title||'Original Field Record')+' · Graphics recovered');
+  }
+  if(before.settings)settings(true);
+  const fallback=before.settings?'optionsToggle':mode==='title'?
+   (before.held?'continueGame':$('start').hidden?'chapterGo':'start'):
+   $('campaignNext').hidden?'retry':'campaignNext';
+  const target=before.screen!=='play'&&before.focus?$(before.focus):null;
+  (target&&!target.disabled&&target.getClientRects?.().length?target:$(fallback)).focus?.();
+ }
  function graphicsUnavailable(){
   ready=false;$('start').disabled=true;settings(false);$('visuals').hidden=true;
   renderer.domElement.hidden=true;slate('title');
   $('continueGame').hidden=true;$('chapterSelect').value=chapter?.id||'';previewChapter();
+  $('browse').hidden=true;
   startup.fail('Graphics paused. Reload this page to restart.');
+  $('loadRetry').focus?.();
  }
  installGraphicsRecovery(renderer.domElement,requestAnimationFrame,{
   lost(){
-   const before=ready?mode:null;
+   const before=ready?captureMenu():null;
    graphicsUnavailable();
    return before;
   },
@@ -930,13 +975,17 @@ try{
    capturePressure.reset();zoomSize();graphics.reapply?.();graphics.resetMeter();
    scene.traverse(light=>{if(light.isLight&&light.castShadow&&light.shadow)light.shadow.needsUpdate=true;});
    if(renderer.shadowMap?.enabled)renderer.shadowMap.needsUpdate=true;
-   if(before==='play'||before==='pause')slate('pause');
+   if(before.screen==='play')slate('pause');
+   else if(before.screen!=='title'){
+    // Reattach the existing debrief without awarding a result twice.
+    mode=before.screen;end.append($('visuals'));cover.hidden=true;end.hidden=false;
+   }
    graphics.beginFrame();draw(0);
    if(gl?.isContextLost?.())throw Error('Graphics context was interrupted during recovery');
    last=ts;staticSlate=null;ready=true;renderer.domElement.hidden=false;
    $('visuals').hidden=false;$('start').disabled=false;$('loadRetry').hidden=true;
    text('state','MISSION READY');
-   if(mode==='pause')text('endSummary',(chapter?.title||'Original Field Record')+' · Graphics recovered');
+   restoreMenu(before);
   },
   failed(){graphicsUnavailable()}
  });

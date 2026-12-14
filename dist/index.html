@@ -1,9 +1,9 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111921"><meta name="description" content="BLACKGLASS: White Silt. An original stormbound first-person campaign slice.">
-<meta name="white-silt-build" content="v28">
+<meta name="white-silt-build" content="v29">
 <title>BLACKGLASS / White Silt</title><link rel="stylesheet" href="./screen.css"></head><body>
-<main id="world" aria-label="White Silt game"><div id="film"></div><div id="captureCrack" aria-hidden="true"></div><div id="fall"></div></main>
+<main id="world" tabindex="-1" aria-label="White Silt game" aria-describedby="objective"><div id="film"></div><div id="captureCrack" aria-hidden="true"></div><div id="fall"></div></main>
 <section id="hud" aria-label="Mission status" hidden>
 <div class="readout">
   <div id="task">
@@ -20,26 +20,26 @@
   <div class="captureMeta"><span class="captureLive"><i></i>REC</span><span id="captureClock">00:00:00</span><span id="captureId" class="captureId">WS / FR</span><span id="captureBattery">100%</span></div>
 </div>
 <i id="reticle" aria-hidden="true"></i><span id="impact" role="alert"></span>
-<button id="menu" type="button" aria-label="Pause game and open menu" aria-controls="end" aria-keyshortcuts="Escape P" title="Pause · Esc / P">PAUSE</button>
+<button id="menu" type="button" aria-label="Pause game and open menu" aria-haspopup="dialog" aria-controls="end" aria-keyshortcuts="Escape P" title="Pause · Esc / P">PAUSE</button>
 <button id="use" hidden></button>
 <div id="controls"><button id="focus" type="button" aria-label="Toggle focus" aria-pressed="false">FOCUS</button><button id="stick" aria-label="Move"><i></i></button><button id="fire" aria-label="Fire or drag to aim"><i></i><span>FIRE</span></button></div>
 </section>
 <section id="cover" class="plate" aria-label="White Silt title">
 <div id="titlePreview" hidden aria-hidden="true"></div>
 <div id="titleBrief" class="briefPage">
-<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V28</span></div>
+<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V29</span></div>
 <h1 id="siltTitle" aria-live="polite" aria-atomic="true"><span id="headline">WHITE</span><br><em id="headlineTail">SILT</em></h1>
 <div id="missionLabel"><strong id="placeName">Quarry wash · Snowstorm</strong><span id="modeName">Crew evacuation</span></div>
 <p id="synopsis">The quarry alarms died in the storm. Reach the relay, restore the lift, and get the crew out.</p>
 <p id="chapterBadge" aria-live="polite" hidden></p>
-<div id="browse" class="chapterRow">
+<div id="browse" class="chapterRow" hidden>
   <button type="button" id="briefPrev" aria-label="Preview previous level">‹</button>
   <select id="chapterSelect" aria-label="Preview level" aria-describedby="missionLabel synopsis chapterBadge" autocomplete="off"><option value="">Field Record</option></select>
   <button type="button" id="briefNext" aria-label="Preview next level">›</button>
 </div>
 <div id="titleActions" class="menuRow">
   <button id="continueGame" type="button" hidden>RESUME</button>
-  <button id="chapterGo" type="button" hidden>LOAD LEVEL</button>
+  <button id="chapterGo" type="button" aria-describedby="chapterBadge" hidden>LOAD LEVEL</button>
   <button id="campaignReturn" type="button" hidden></button>
   <button id="start" disabled>BEGIN MISSION</button>
 </div>
@@ -56,7 +56,7 @@
     <button id="mute" class="muted" type="button" aria-label="Mute game sound" aria-pressed="false">SOUND ON</button>
   </div>
   <span id="audioNotice" role="status" hidden></span>
-  <div id="optionsBody" hidden>
+  <div id="optionsBody" role="region" aria-label="Display and controls" hidden>
   <h3>Display &amp; controls</h3>
   <div class="qualityRow">
     <label for="quality">Quality</label>
@@ -96,7 +96,7 @@
   </div>
 </div>
 </section>
-<section id="end" class="plate" aria-label="Mission menu" hidden>
+<section id="end" class="plate" role="dialog" aria-modal="true" aria-label="Mission menu" hidden>
  <div id="runBrief" class="briefPage">
  <div class="tag">BLACKGLASS <span>WHITE SILT</span></div>
  <h2 id="endTitle"></h2><p id="endSummary"></p>
@@ -110,7 +110,7 @@
  <div class="chapterRow" id="switchLevel">
    <label for="pauseSelect">Level</label>
    <select id="pauseSelect" aria-label="Select a level" autocomplete="off"><option value="">Field Record</option></select>
-   <button id="pauseLoad" type="button">LOAD</button>
+   <button id="pauseLoad" type="button" aria-describedby="switchTitle switchNotice">LOAD</button>
    <button id="reset" type="button" class="muted">RESTART</button>
  </div>
  <p id="switchNotice" role="status" hidden></p>

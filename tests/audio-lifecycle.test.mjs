@@ -136,3 +136,81 @@ test('sector timing sounds follow real heat, rotor and lift transitions, not tex
     mix.dispose();
   }
 });
+
+test('reflection tails drain on the audio clock without allocating another room or blocking fresh cues',()=>{
+  for(const hard of [false,true]){
+    const a=device(),events=new Map(),returns=[];
+    const gain=a.ctx.createGain;
+    a.ctx.createGain=()=>{
+      const node=gain(),g=node.gain,timeline=[];
+      events.set(node,timeline);
+      g.setValueAtTime=(value,at)=>timeline.push({value,at});
+      g.setTargetAtTime=(value,at,k)=>timeline.push({value,at,k});
+      g.cancelScheduledValues=at=>{while(timeline.at(-1)?.at>=at)timeline.pop()};
+      return node;
+    };
+    a.ctx.createConvolver=()=>{
+      const node={connect(out){returns.push({node,out})}};
+      return node;
+    };
+    const sound=createSoundscape({contextFactory:()=>a.ctx});
+    const p={x:-2.2,z:-14,heading:0};
+    sound.start();
+    sound.update(.1,p,{phase:0});
+    a.ctx.currentTime=.3;sound.update(.1,p,{phase:1});
+    a.ctx.currentTime=.5;
+    if(hard){a.ctx.change('interrupted');a.ctx.change('running')}
+    else {sound.stop('pause');a.ctx.currentTime+=.06;sound.start()}
+    assert.equal(returns.length,2);
+    for(const {node,out} of returns){
+      const [close,open]=events.get(out);
+      assert.equal(close.value,0);assert.equal(close.at,.5);
+      assert.equal(open.value,1);
+      assert(open.at>=.5+node.buffer.duration);
+      assert(open.at<.5+node.buffer.duration+.05);
+      assert(open.k>0);
+    }
+    assert.equal(a.cues().length,1);
+    sound.update(.1,p,{phase:1});assert.equal(a.cues().length,1);
+    sound.update(.1,p,{phase:2});assert.equal(a.cues().length,2);
+    assert.equal(a.cues()[1].begin,a.ctx.currentTime);
+    assert.equal(a.loops().length,3);
+    sound.dispose();
+  }
+});
+
+test('a lost device with two pending resume requests can recover on a later gesture, never by itself',async t=>{
+  const emit=page(t),a=device('suspended'),b=device(),pending=[];
+  let now=10000,boots=0;
+  t.mock.method(Date,'now',()=>now);
+  a.ctx.resume=()=>new Promise(resolve=>pending.push(resolve));
+  const sound=createSoundscape({contextFactory:()=>++boots===1?a.ctx:b.ctx});
+  sound.start();
+  for(let i=0;i<20;i++)emit('pointerup');
+  assert.equal(pending.length,2);assert.equal(boots,1);
+  now+=6000;globalThis.document.hidden=true;emit('visibilitychange');
+  globalThis.document.hidden=false;emit('visibilitychange');
+  assert.equal(boots,1);
+  emit('keydown');assert.equal(boots,2);
+  assert.equal(a.ctx.state,'closed');
+  assert.equal(sound.status,'ready');
+  for(const grant of pending)grant();
+  await Promise.resolve();
+  assert.equal(a.sources.length,0);assert.equal(b.loops().length,3);
+  sound.dispose();
+});
+
+test('interrupted movement does not produce a stale stopping sound; wrapped turns follow the short arc',()=>{
+  const a=device(),sound=createSoundscape({contextFactory:()=>a.ctx});
+  const p={x:0,z:0,heading:2.95},s={phase:0};
+  const tick=()=>{a.ctx.currentTime+=.04;sound.update(.04,p,s)};
+  sound.start();tick();
+  p.x=.16;tick();assert.equal(a.cues().length,0);
+  sound.stop('pause');sound.start();tick();
+  assert.equal(a.cues().length,0);
+  p.heading=-2.43;tick();
+  assert.equal(a.cues().length,1);
+  const pos=a.cues()[0].edges[0].edges[0];
+  assert(pos.pan.value<0);
+  sound.dispose();
+});

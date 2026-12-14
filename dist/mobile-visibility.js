@@ -1,7 +1,7 @@
 // Only immutable, level-scale batches are compacted. Every candidate keeps its
 // original transform, color, and relative draw order. We never cull by distance
-// or sampled depth; a detail is omitted only when its entire expanded world
-// bounding box is outside a camera plane.
+// or sampled depth; the whole expanded box must be outside a camera plane
+// or hidden behind a single known, solid face of the static yard masonry.
 const PAD=.09;
 
 function gatherBounds(T,mesh){
@@ -25,6 +25,84 @@ function inView(b,j,planes){
   return true;
 }
 
+// Build a few exact world-space occlusion cones from the immutable,
+// axis-aligned masonry boxes only. Each cone is the projection of ONE
+// solid face, inset at all edges. No joining neighbouring walls, no depth
+// sampling, no pixel estimates. An expanded candidate must be *entirely*
+// behind that face and between all four rays or we still submit it.
+function solidWalls(T,mesh){
+  const geo=mesh.geometry;
+  if(geo.type!=='BoxGeometry'||geo.index?.count!==36||geo.drawRange.start!==0||geo.drawRange.count<36)return null;
+  const m=new T.Matrix4();
+  for(let i=0;i<mesh.count;i++){
+    mesh.getMatrixAt(i,m);m.premultiply(mesh.matrixWorld);
+    const e=m.elements;
+    if(e[1]||e[2]||e[4]||e[6]||e[8]||e[9]||!(e[0]>0&&e[5]>0&&e[10]>0))return null;
+  }
+  const walls=gatherBounds(T,mesh);
+  // gatherBounds expanded by PAD. Shrink past the original edges.
+  for(let i=0;i<walls.length;i++)walls[i]+=i%6<3?2*PAD:-2*PAD;
+  const cap=8,cones=Array.from({length:cap},()=>({}));
+  let count=0;
+  // Retain the eight strongest faces by apparent area. The ranking is
+  // a cost bound only; every retained face is still tested analytically.
+  // z is the depth axis (0 or 2), x the remaining horizontal axis.
+  function add(i,z,origin,horizontal,vertical){
+    const x=2-z,a=walls[i+z]-origin,b=origin-walls[i+z+3];
+    const d=Math.max(a,b);
+    if(d<.32)return;
+    const left=walls[i+x]-horizontal,right=walls[i+x+3]-horizontal;
+    const bottom=walls[i+1]-vertical,top=walls[i+4]-vertical;
+    if(left>=right||bottom>=top)return;
+    const dx=(left+right)*.5,dy=(bottom+top)*.5;
+    const r2=d*d+dx*dx+dy*dy;
+    const weight=(right-left)*(top-bottom)*d/(r2*Math.sqrt(r2));
+    if(count===cap&&weight<=cones[count-1].weight)return;
+    let n=Math.min(count,cap-1);
+    const c=cones[n];
+    while(n>0&&cones[n-1].weight<weight){cones[n]=cones[n-1];n--}
+    cones[n]=c;count=Math.min(count+1,cap);
+    c.weight=weight;c.near=z+(a>0?0:3);c.far=z+(a>0?3:0);c.sign=a>0?1:-1;
+    c.x=x;c.origin=origin;c.d=d;c.h=horizontal;c.v=vertical;
+    c.left=left/d;c.right=right/d;c.top=top/d;c.bottom=bottom/d;
+  }
+  function project(eye,planes){
+    count=0;
+    const p=eye.matrixWorld.elements,n=planes[5],v=n.normal;
+    for(let i=0;i<walls.length;i+=6){
+      // Three plane 5 is the WebGL near plane. Two pads cover the
+      // diagonal from the inset corner to the physical wall corner.
+      if(v.x*walls[i+(v.x>0?0:3)]+v.y*walls[i+(v.y>0?1:4)]+v.z*walls[i+(v.z>0?2:5)]+n.constant<2*PAD
+        || !inView(walls,i,planes))continue;
+      add(i,2,p[14],p[12],p[13]);
+      add(i,0,p[12],p[14],p[13]);
+    }
+  }
+  // For each edge, use whichever endpoint makes the visible opening
+  // narrowest. Testing just the centre or just the front can cut roofs
+  // and long beams when walking round a corner.
+  function behind(b,j){
+    for(let i=0;i<count;i++){
+      const c=cones[i],near=(b[j+c.near]-c.origin)*c.sign;
+      if(near<=c.d+PAD)continue;
+      const far=(b[j+c.far]-c.origin)*c.sign;
+      if(b[j+c.x]-c.h>c.left*(c.left>0?far:near)&&
+         b[j+c.x+3]-c.h<c.right*(c.right>0?near:far)&&
+         b[j+1]-c.v>c.bottom*(c.bottom>0?far:near)&&
+         b[j+4]-c.v<c.top*(c.top>0?near:far))return true;
+    }
+    return false;
+  }
+  function active(eye){
+    const mat=mesh.material;
+    return mesh.parent?.visible&&mesh.visible&&mesh.layers.test(eye.layers)&&
+      eye.isPerspectiveCamera&&mat.isMeshStandardMaterial&&mat.visible&&!mat.transparent&&
+      mat.depthWrite&&mat.colorWrite&&!mat.alphaTest&&!mat.alphaHash&&!mat.displacementMap&&!mat.wireframe&&
+      mat.side===T.FrontSide&&!mat.clippingPlanes&&!mat.polygonOffset;
+  }
+  return {active,project,behind};
+}
+
 function dirty(a,from,to){
   for(const r of a.updateRanges){
     from=Math.min(from,r.start);
@@ -45,10 +123,10 @@ function staticBatch(T,mesh){
   });
   // Keep the complete bounding sphere for Three's separate per-object test.
   if(!mesh.boundingSphere)mesh.computeBoundingSphere();
-  return planes=>{
+  return (planes,hidden)=>{
     let count=0,first=n,end=0;
     for(let i=0;i<n;i++){
-      if(planes&&!inView(bounds,i*6,planes))continue;
+      if(planes&&(!inView(bounds,i*6,planes)||hidden?.(bounds,i*6)))continue;
       if(slots[count]!==i){
         first=Math.min(first,count);end=count+1;
         slots[count]=i;
@@ -89,10 +167,10 @@ function staticIndex(T,mesh,stride){
   }
   if(!geo.boundingSphere)geo.computeBoundingSphere();
   index.setUsage(T.DynamicDrawUsage);
-  return planes=>{
+  return (planes,hidden)=>{
     let count=0,first=index.count,end=0,write=0;
     for(let i=0;i<n;i++){
-      if(planes&&!inView(bounds,i*6,planes))continue;
+      if(planes&&(!inView(bounds,i*6,planes)||hidden?.(bounds,i*6)))continue;
       const offset=i*stride, length=Math.min(stride,index.count-offset);
       if(slots[count]!==i){
         slots[count]=i;
@@ -107,6 +185,7 @@ function staticIndex(T,mesh,stride){
 }
 
 export function installMobileVisibility(T,scene,camera){
+  let walls,occluding=false;
   const chunks=[],crop=new T.Matrix4(),clip=new T.Matrix4(),last=new T.Matrix4(),frustum=new T.Frustum();
   // Only the permanently bolted parts. Doors, lever and rotor must keep
   // their animated transforms, timers and mutable per-instance colours.
@@ -124,6 +203,12 @@ export function installMobileVisibility(T,scene,camera){
       chunks.push(staticBatch(T,obj));return;
     }
     if(!original&&!sector)return;
+    if(sector&&obj.isInstancedMesh&&obj.name==='Works / slab'){
+      walls=solidWalls(T,obj);
+      const update=staticBatch(T,obj);
+      chunks.push(planes=>update(planes));
+      return;
+    }
     if(obj.isInstancedMesh&&obj.count>=30&&obj.name!=='Works / rotor'&&
        !obj.material.transparent&&(original||obj.name.startsWith('Works / '))){
       chunks.push(staticBatch(T,obj));
@@ -219,9 +304,12 @@ export function installMobileVisibility(T,scene,camera){
       crop.set(x,0,0,x-1-2*s.x/s.z,0,y,0,y-1-2*s.y/s.w,0,0,1,0,0,0,0,1);
       clip.premultiply(crop);
     }
-    if(clipped&&clip.equals(last))return;
+    const use=!!(walls&&!mirror&&walls.active(eye));
+    if(clipped&&clip.equals(last)&&use===occluding)return;
+    occluding=use;
     last.copy(clip);clipped=true;
     frustum.setFromProjectionMatrix(clip);
-    for(const update of chunks)update(frustum.planes);
+    if(use)walls.project(eye,frustum.planes);
+    for(const update of chunks)update(frustum.planes,use?walls.behind:null);
   };
 }

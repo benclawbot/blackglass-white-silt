@@ -385,3 +385,20 @@ mission and hit rules are unchanged.
 
 Browser and rendering checks use software WebGL. Physical Android frame rate
 has not been measured.
+
+## V29 — Read the room, keep your place
+
+[Build brief](docs/V29-BUILD-BRIEF.md). White Silt remains a solo game;
+sector layouts, routes and mission rules are unchanged.
+
+- All ten campaign sectors have their own station hardware and enamel
+  identification. The in-world strip now reads **Active**, **Open**,
+  **Done**, or **Locked**; the floor inlay reinforces the station state.
+- The action cue reflects an availability change even when its percent
+  and text stay the same. Recovery and navigation preserve a parked
+  run instead of treating it as a new one.
+- Crew pouch, strap and boot seams stay closed during movement. The
+  room mix rejoins the game without replaying a stale audio cue.
+- Mobile rendering can omit room detail that is fully behind a solid
+  wall. The verification compares submitted geometry and fixed software
+  frames; it does not establish FPS on physical Android hardware.

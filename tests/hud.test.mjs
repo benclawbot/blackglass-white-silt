@@ -51,3 +51,16 @@ test('Vitals use current health, recover after low health and never display a ca
  state.hp=50;show();assert.equal($('vitals').classes.has('critical'),false);
  assert.equal($('health')['aria-label'],'Health 100%');assert.equal($('capacity').hidden,false);assert.equal($('rounds').textContent,'08');
 });
+test('The action availability color follows the current window at an unchanged label and progress',()=>{
+ const classes=new Set(),button={hidden:true,classList:{toggle:(name,on)=>on?classes.add(name):classes.delete(name)},style:{}};
+ const ctx=vm.createContext({$:()=>button,text:(_,text)=>{button.textContent=text},mobile:true,clamp:(n,min,max)=>Math.max(min,Math.min(max,n))});
+ const code=source.slice(source.indexOf("let actionLabel="),source.indexOf('function update(ts)'));
+ const update=vm.runInContext(code+'\nupdateAction',ctx);
+ const state={prompt:'HOLD',progress:.5,windowOpen:false};
+ update(state);assert.equal(button.hidden,false);assert.equal(button.textContent,'HOLD 50%');assert.ok(!classes.has('ready'));
+ state.windowOpen=true;update(state);assert.ok(classes.has('ready'));
+ state.windowOpen=false;update(state);assert.ok(!classes.has('ready'));
+ state.prompt='RELEASE';update(state);assert.ok(classes.has('ready'));
+ state.prompt='';update(state);assert.equal(button.hidden,true);
+ state.prompt='HOLD';update(state);assert.ok(!classes.has('ready'));
+});

@@ -750,3 +750,100 @@ test('a recovered run resumes only by choice, at the same position and in the sa
  a.click('retry');assert.equal(a.get().mode,'play');assert.equal(a.get().mission,mission);
  assert.equal(a.get().player.x,x);assert.equal(a.get().player.z,z);
 });
+
+// V29 · preserve every existing screen, not just active play.
+test('landing names the selected sector and requests the matching still, not an unrelated quarry',()=>{
+ const a=run({chapter:'freight'});
+ assert.equal(a.$('headline').textContent,'LAST');
+ assert.equal(a.$('headlineTail').textContent,'FREIGHT');
+ assert.match(a.$('world').style.backgroundImage,/briefing\/freight\.webp/);
+ assert.equal(a.$('browse').hidden,false);a.step(3);
+ assert.equal(a.$('headline').textContent,'LAST');
+ a.click('briefNext');assert.equal(a.$('headline').textContent,'SPIN');
+ a.key('Escape');assert.equal(a.$('headline').textContent,'LAST');
+ const b=run();assert.equal(b.$('headline').textContent,'WHITE');
+ assert.match(b.$('world').style.backgroundImage,/quarry-preview\.webp/);
+});
+test('a freeze parks the run; an activation arriving in the hidden page cannot dismiss the title',()=>{
+ const a=run({chapter:'relay'});a.start();a.key('KeyW');a.step(8);
+ const {z}=a.get().player, time=a.get().mission.state.elapsed;
+ a.document.emit('freeze');assert.equal(a.get().mode,'pause');
+ a.click('campaignMenu');a.document.hidden=true;a.click('continueGame');
+ assert.equal(a.get().mode,'title');assert.equal(a.$('cover').hidden,false);
+ assert.equal(a.$('continueGame').hidden,false);
+ a.document.hidden=false;a.window.emit('pageshow',{persisted:true});a.click('continueGame');
+ assert.equal(a.get().mode,'play');assert.equal(a.get().player.z,z);
+ assert.equal(a.get().mission.state.elapsed,time);assert.equal(a.get().input.keys.size,0);
+});
+test('context recovery preserves an alternate preview and a run parked in the main menu',()=>{
+ const a=run({chapter:'archive'});a.start();a.key('KeyW');a.step(7);a.key('KeyW',false);
+ const {renderer,mission,player}=a.get(),{x,z}=player;
+ a.click('menu');a.click('campaignMenu');a.click('briefNext');
+ renderer.domElement.emit('webglcontextlost');
+ assert.equal(a.$('browse').hidden,true);assert.equal(a.$('loadRetry').hidden,false);
+ renderer.domElement.emit('webglcontextrestored');a.step();
+ assert.equal(a.get().mode,'title');assert.equal(a.$('chapterSelect').value,'lift');
+ assert.equal(a.$('titlePreview').hidden,false);assert.equal(a.$('continueGame').hidden,false);
+ assert.equal(a.$('captureId').textContent,'WS / 08');a.click('continueGame');
+ assert.equal(a.get().mode,'play');assert.equal(a.get().mission,mission);
+ assert.equal(a.get().player.x,x);assert.equal(a.get().player.z,z);
+});
+test('a graphics reset returns the same pause settings and pending sector, never a replacement run',()=>{
+ const a=run({chapter:'relay'});a.start();a.click('menu');
+ a.$('pauseSelect').value='archive';a.$('pauseSelect').emit('change');
+ a.click('optionsToggle');
+ const canvas=a.get().renderer.domElement;
+ canvas.emit('webglcontextlost');canvas.emit('webglcontextrestored');a.step();
+ assert.equal(a.get().mode,'pause');assert.equal(a.$('optionsBody').hidden,false);
+ a.key('Escape');assert.equal(a.$('switchSheet').hidden,false);
+ assert.equal(a.$('pauseSelect').value,'archive');assert.equal(a.$('captureId').textContent,'WS / 01');
+ a.click('switchCancel');assert.equal(a.$('routeSheet').hidden,false);
+});
+test('graphics interruption keeps the checkpoint screen or completion summary, without recording a second finish',()=>{
+ for(const end of ['fail','win']){
+  const writes=[],a=run({storage:{getItem:()=>null,setItem:(...args)=>writes.push(args)}});
+  a.start();const {renderer,mission}=a.get();
+  mission.state.screen=end;mission.state.checkpoint=1;
+  a.step();assert.equal(a.get().mode,end);
+  const summary=a.$('endSummary').textContent,recordCount=writes.length;
+  if(end==='fail')assert.match(summary,/Basin relay/);
+  else assert.equal(recordCount,1);
+  renderer.domElement.emit('webglcontextlost');
+  renderer.domElement.emit('webglcontextrestored');a.step();
+  assert.equal(a.get().mode,end);assert.equal(a.$('end').hidden,false);
+  assert.equal(a.$('endSummary').textContent,summary);assert.equal(writes.length,recordCount);
+ }
+});
+
+// V29 · simulated WebGL timer extension; no physical GPU timing assertions.
+test('mobile lens never probes AA concurrently and returning to Field Cam re-earns AA',()=>{
+ const previous=T.WebGLRenderer;
+ let queries=0,pending=false,glass=0,aa=0;
+ const gl={
+  QUERY_RESULT_AVAILABLE:1,QUERY_RESULT:2,getExtension:()=>({TIME_ELAPSED_EXT:3,GPU_DISJOINT_EXT:4}),
+  getParameter:()=>false,createQuery:()=>({}),deleteQuery(){},
+  beginQuery(){assert.equal(pending,false);pending=true;queries++},
+  endQuery(){assert.equal(pending,true);pending=false},
+  getQueryParameter:(_,param)=>param===1?true:4000000,
+ };
+ T.WebGLRenderer=class extends StubRenderer{
+  constructor(){super();this.domElement.width=390;this.domElement.height=844}
+  getContext(){return gl}
+  getContextAttributes(){return {antialias:false}}
+  getDrawingBufferSize(v){return v.set(390,844)}
+  copyFramebufferToTexture(){}
+  render(scene,camera){
+   if(camera.isPerspectiveCamera)return super.render(scene,camera);
+   if(camera.isOrthographicCamera)aa++;else glass++;
+  }
+ };
+ let a;
+ try{a=run({touch:true,chapter:'archive'})}finally{T.WebGLRenderer=previous}
+ a.click('optionsToggle');a.click('bodycam');
+ a.$('quality').value='medium';a.$('quality').emit('change');
+ a.click('optionsToggle');a.start();a.step(240);
+ assert.ok(glass>=240);assert.equal(queries,0);assert.equal(aa,0);
+ a.click('menu');a.click('optionsToggle');a.click('bodycam');a.click('optionsToggle');a.click('retry');
+ a.step(120);assert.ok(queries>0);assert.equal(aa,0);
+ a.step(120);assert.ok(aa>0);assert.equal(pending,false);
+});

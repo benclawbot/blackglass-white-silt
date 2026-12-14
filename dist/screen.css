@@ -39,7 +39,7 @@
 #radio{
  font:600 12px/1.32 Arial,sans-serif;text-wrap:balance;max-width:min(100%,440px);padding:3px 10px 3px 6px;
  color:#fff9ef;text-shadow:0 1px 2px #060a0e,0 0 4px #060a0e,0 0 7px #060a0e;
- background:linear-gradient(90deg,#0c161c60,#10182045 92%,transparent);
+ background:linear-gradient(90deg,#0c161cc4,#101820aa);border-radius:2px;
 }
 #radio:empty,#impact:empty{display:none}
 #frameStats{
@@ -132,7 +132,11 @@
 @media(max-height:450px){.plate{gap:9px}.plate h1{font-size:clamp(2.3rem,14vh,4.5rem)}.plate p{max-width:390px}.plate .hint{font-size:.62rem} }
 @media(prefers-reduced-motion:reduce){#fall{transition:none}}
 /* Keep the actual scene visible as a still when this device cannot create a 3D context. */
-#world{background:#111923 url('./assets/quarry-preview.webp') center/cover no-repeat}
+#world{background:#111923 center/cover no-repeat}
+#world:focus{outline:0}
+/* Keep the neutral title until the engine has read the actual URL.
+   Don't offer dead controls or show the quarry brief on a sector load. */
+#cover:has(#browse[hidden]) :is(#missionLabel,#synopsis,#edition,.hint){display:none}
 
 /* One shared settings strip: remains out of the play area and orientation-safe. */
 .plate{justify-content:safe center}

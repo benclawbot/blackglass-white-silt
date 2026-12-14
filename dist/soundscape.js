@@ -316,11 +316,17 @@ function createGraph(ctx,initialStrength){
     gain.setTargetAtTime(1-.51*strength,at,.005);
     gain.setTargetAtTime(1,at+.046,.105);
   }
+  // On a phone the audio clock can stop for minutes without advancing a
+  // sample. Stopping the sources doesn't erase sound still inside either
+  // convolver. Keep a light gate after each one, on that same audio clock.
+  const returns=[];
   function send(small){
     const level=volume(small?0:.28);
     if(ctx.createConvolver){
       const ir=ctx.createConvolver();ir.normalize=false;ir.buffer=impulse(ctx,small);
-      fx.connect(level);level.connect(ir);ir.connect(sum);
+      const gate=volume(1,sum);
+      fx.connect(level);level.connect(ir);ir.connect(gate);
+      returns.push({gain:gate.gain,length:ir.buffer.duration});
     }
     return level;
   }
@@ -443,9 +449,26 @@ function createGraph(ctx,initialStrength){
     loop('drift',.961,-.69,0);loop('drift',1.036,.69,5.7);
     loop('fan',.91,0,0,body);
   }
+  let fadeEnd=0;
   function stop(hard=false,reset=false){
+    const ringing=loops.length||voices.size;
     for(const v of voices)retire(v,hard);
     const at=now();
+    if(ringing){
+      fadeEnd=at+(hard?0:.026);
+      if(strength){
+        ambience.gain.cancelScheduledValues(at);
+        gainTo(ambience.gain,1,.018);
+      }
+      // Only the wet paths wait for the old signal to drain. Dry cues
+      // and ambient sound are immediately available on a fresh gesture.
+      for(const {gain,length} of returns){
+        gain.cancelScheduledValues(at);
+        if(hard&&gain.setValueAtTime)gain.setValueAtTime(0,at);
+        else gain.setTargetAtTime(0,at,.003);
+        gain.setTargetAtTime(1,fadeEnd+length+.01,.028);
+      }
+    }
     for(const L of loops){advance(L.cursor,at);silence(L.vol);L.src.stop(at+(hard?0:.026))}
     loops.length=0;
     if(reset)cursors.length=0;
@@ -479,8 +502,13 @@ function createGraph(ctx,initialStrength){
     gainTo(yard.gain,.29-indoors*.251,.088);gainTo(room.gain,.47*indoors,.076);
   }
   function audible(active){
-    main.gain.cancelScheduledValues(now());
-    gainTo(main.gain,active?.94:0,active?.015:.008);
+    const at=now(),gain=main.gain;
+    gain.cancelScheduledValues(at);
+    if(active){
+      // A same-quantum resume must not cancel the mute before it starts.
+      if(gain.setValueAtTime)gain.setValueAtTime(0,at);
+      gain.setTargetAtTime(.94,Math.max(at,fadeEnd),.015);
+    }else gain.setTargetAtTime(0,at,.008);
   }
   setBodycam(initialStrength);
   return {clip,start,stop,beds,orient,audible,setBodycam,transient,condition};
@@ -500,7 +528,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
   }
   const variants=new Map();
   const doc=globalThis.document;
-  let observer=false,lastStatus,waiting=false,bankFailed=false,pendingResume=0;
+  let observer=false,lastStatus,waiting=false,bankFailed=false,pendingResume=0,resumeSince=0;
   if(!muted&&!clips)prepareBank();
   function prepareBank(){
     if(waiting||clips||disposed)return;
@@ -536,11 +564,13 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
   }
   function silence(){
     active=false;graph?.audible(false);graph?.stop(!running());
-    actors.clear();sinceTick=0;
+    // An interrupted stride must not land, rustle or gust after resume.
+    actors.clear();sinceTick=lastSpeed=nextTurn=0;
   }
   function release(){
     const old=ctx;
     ctx=graph=null;active=false;pendingResume=0;
+    actors.clear();sinceTick=lastSpeed=nextTurn=0;
     old?.removeEventListener?.('statechange',device);
     if(old&&old.state!=='closed')try{old.close?.()?.catch?.(()=>{})}catch{}
   }
@@ -561,7 +591,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
   function visibility(){
     hidden=!!doc?.hidden;
     if(hidden)silence();
-    else if(wanted())unlock();
+    else if(wanted()&&ctx)unlock(false);
     report();
   }
   function retry(event){
@@ -575,11 +605,15 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
     doc.addEventListener('pointerup',retry,true);
     doc.addEventListener('keydown',retry,true);
   }
-  function unlock(){
+  function unlock(gesture=true){
     // The user gesture must activate the device now, not in a .then() after
     // the download. No clip sources are scheduled on a non-running clock.
     try{
       if(ctx?.state==='closed')release();
+      // A lost device can leave both resume promises pending forever.
+      // Retry on a later explicit gesture, never on visibility or a timer.
+      // Use wall time only for this guard: the device clock is stopped.
+      if(ctx&&gesture&&!running()&&pendingResume>=2&&Date.now()-resumeSince>=4000)release();
       if(!ctx){
         const AC=globalThis.AudioContext||globalThis.webkitAudioContext;
         if(contextFactory||AC){
@@ -591,6 +625,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
         const owner=ctx;
         const ready=owner.resume?.();
         if(ready?.then){
+          if(!pendingResume)resumeSince=Date.now();
           pendingResume++;
           const settled=()=>{
             if(ctx!==owner||disposed)return;
@@ -740,11 +775,12 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
       if(fabricCooldown<=0)graph.clip(choose('cloth'),.105*(1+.4*micStrength),foot*.17,.91,1);
       fabricCooldown=.38;nextStep=Math.min(nextStep,.55);
     }
-    const angle=Math.abs(Math.atan2(Math.sin(p.heading-prev.heading),Math.cos(p.heading-prev.heading)));
-    nextTurn+=angle;
+    const yaw=(p.heading||0)-prev.heading;
+    const angle=Math.atan2(Math.sin(yaw),Math.cos(yaw));
+    nextTurn+=Math.abs(angle);
     fabricCooldown-=dt;
     if(nextTurn>.74&&fabricCooldown<=0){
-      graph.clip(choose('cloth'),.085*(1+.45*micStrength),(p.heading>prev.heading?-.17:.17),.8+Math.random()*.12,1);
+      graph.clip(choose('cloth'),.085*(1+.45*micStrength),angle>0?-.17:.17,.8+Math.random()*.12,1);
       nextTurn=0;fabricCooldown=.59;
     }
     lastSpeed=speed;

@@ -1,6 +1,7 @@
 // WHITE SILT • The outer works. Layout coordinates are shared with navigation;
 // no centerline bounds, invisible dividers or random obstacles in the streets.
 // Original geometry and signage. Bundled surface resources: assets/terrain/CREDITS.md.
+import { stationArt } from './station-art.js';
 import { sectorFittings } from './fieldcraft.js';
 import { worksAtlas } from './works-patina.js';
 import { dressing } from './ground-dressing.js';
@@ -1217,9 +1218,6 @@ function workshops(T,root,theme,palette,maps){
 // Identifiers hang above the routes like industrial bay signs. The four
 // faces are one mesh per station; no invisible console blocks a crossing.
 function station(T,root,work,plan,cell,ground){
-  const series={pumps:['PUMP CONTROL','#76c9d5'],kilns:['FURNACE YARD','#f9a164'],glass:['BOTANICAL HOUSE','#9bc6a7'],
-    freight:['DOCK OPERATIONS','#ffcb6f'],turbine:['WIND SERVICE','#e8d6a8'],reservoir:['ICE SURVEY','#9ed9ee'],
-    archive:['MUNICIPAL RECORDS','#e4ca96'],lift:['HOIST CONTROL','#ecaa61'],beacon:['COAST WATCH','#f3b79f']}[plan.theme];
   const {tile,x,z,row,col}=cell,exit=tile==='X';
   const label=exit?'EXIT':plan.objectives?.find(o=>o.symbol===tile)?.label||'STATION';
   const top=4.1;
@@ -1238,44 +1236,13 @@ function station(T,root,work,plan,cell,ground){
     work.part('beam',0x39454b,x+(horizontal?d:0),top*.5,z+(horizontal?0:d),
       horizontal?.15:.78,top+.1,horizontal?.78:.15);
   }
-  work.part('beam',0x192731,x,top-.89,z,1.48,1.21,1.48);
-  work.part('beam',0xaabcd0,x,top-.25,z,1.56,.11,1.56);
-  work.part('beam',0x283034,x,top-.10,z,.52,.29,.52);
-  const geo=new T.BoxGeometry(1.51,1.15,1.51);
-  // Exclude top and bottom, leaving the enamel frame above and below.
-  const idx=Array.from(geo.index.array);geo.setIndex([...idx.slice(0,12),...idx.slice(24)]);
-  let map=null;
-  if(globalThis.document?.createElement){
-    const canvas=document.createElement('canvas');canvas.width=384;canvas.height=288;
-    const pen=canvas.getContext('2d');
-    if(pen){
-      pen.fillStyle='#101821';pen.fillRect(0,0,384,288);
-      pen.fillStyle=series?.[1]||'#ffffff';pen.fillRect(0,0,384,8);
-      if(series){
-        pen.font='bold 17px sans-serif';pen.textAlign='left';pen.fillText(series[0],21,31,279);
-        pen.fillRect(21,45,342,2);
-        for(let i=0;i<9;i++)pen.fillRect(295+i*7,21,i%3===0?4:2,11);
-        pen.fillRect(21,260,342,2);
-      }
-      pen.fillStyle='#ffffff';
-      pen.textAlign='center';pen.font='900 173px sans-serif';pen.fillText(exit?'↗':'0'+tile,192,173,337);
-      pen.font='bold 42px sans-serif';pen.fillText(label.toUpperCase(),192,245,347);
-      map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=2;
-    }
-  }
-  const sign=new T.Mesh(geo,new T.MeshBasicMaterial({map,toneMapped:false}));
-  sign.name='Station '+tile+' / '+label;sign.position.set(x,top-.89,z);root.add(sign);
-  const ringGeo=new T.RingGeometry(1.1,1.22,48);ringGeo.rotateX(-Math.PI/2);ringGeo.translate(x,0,z);
-  const p=ringGeo.attributes.position;
-  for(let i=0;i<p.count;i++)p.setY(i,ground(p.getX(i),p.getZ(i))+.014);
-  const ring=new T.Mesh(ringGeo,new T.MeshBasicMaterial({toneMapped:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}));
-  ring.name='Station '+tile+' / inlay';root.add(ring);
+  const {ring,select}=stationArt(T,root,work,plan.theme,cell,label,ground,horizontal);
   const order=exit?4:Number(tile);
   return (active,states)=>{
     const state=states?.[tile];
     const current=state?state==='active':active===order,passed=state?state==='done':active>order;
     const available=state==='available';
-    sign.material.color.setHex(current?0xffc168:available?0xffe297:passed?0x89d3e9:0xaeb8be);
+    select(current?0:available?1:passed?2:3);
     ring.material.color.setHex(current?0xffa630:available?0xf9d06c:passed?0x68a5bd:0x67727a);
   };
 }

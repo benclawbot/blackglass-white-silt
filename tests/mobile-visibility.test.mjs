@@ -193,3 +193,75 @@ test('only the marked mirror can crop geometry, and only within its own padded s
   frame(mirror,{});assert.equal(mesh.count,140);
   frame(mirror,target,true);assert.equal(mesh.count,140);
 });
+
+function room({rotate=false}={}){
+  const {scene,world,camera,frame}=setup();
+  world.rotation.y=0;world.position.set(0,0,0);
+  camera.aspect=1.7;camera.position.set(0,1.5,0);
+  const slab=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshStandardMaterial(),1);
+  slab.name='Works / slab';
+  const transform=new T.Matrix4().makeScale(3.4,3.4,3.4);
+  if(rotate)transform.makeRotationY(.3).scale(new T.Vector3(3.4,3.4,3.4));
+  slab.setMatrixAt(0,transform.setPosition(0,1.5,-5));world.add(slab);
+  const parts=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshStandardMaterial(),40);
+  parts.name='Works / beam';
+  for(let i=0;i<40;i++){
+    // A row safely behind masonry, foreground trim, trim peeking around
+    // an edge, and long beams whose near end sticks out of the cone.
+    const x=[0,0,4.8,4][i%4];
+    const z=i%4===1?-2:-9;
+    const m=new T.Matrix4().makeScale(.4,.4,i%4===3?6:.4);
+    parts.setMatrixAt(i,m.setPosition(x,1.4+i*.006,z));
+    parts.setColorAt(i,new T.Color(i/40,1,0));
+  }
+  world.add(parts);
+  const original=parts.instanceMatrix.array.slice();
+  installMobileVisibility(T,scene,camera);
+  const ids=()=>Array.from({length:parts.count},(_,i)=>Math.round(parts.instanceColor.array[3*i]*40));
+  return {scene,slab,parts,original,camera,frame,ids};
+}
+
+test('solid yard walls omit only fully hidden detail, not door trim, edge slivers or long beams',()=>{
+  const {frame,camera,parts,original,ids,slab}=room();
+  const all=Array.from({length:40},(_,i)=>i);
+  const clipped=all.filter(i=>i%4!==0);
+  frame();assert.deepEqual(ids(),clipped);
+  for(const [object,property,value] of [[slab,'visible',false],[slab.material,'transparent',true],
+    [slab.material,'wireframe',true],[slab.material,'alphaTest',.3],[slab.material,'depthWrite',false]]){
+    const prev=object[property];object[property]=value;
+    frame();assert.deepEqual(ids(),all);assert.deepEqual(parts.instanceMatrix.array,original);
+    object[property]=prev;frame();assert.deepEqual(ids(),clipped);
+  }
+  frame(camera,null,true);assert.deepEqual(ids(),all);
+  const mirror=camera.clone(),target={};mirror.userData.siltReflection=target;
+  frame(mirror,target);assert.deepEqual(ids(),all);
+  camera.near=3.4;frame();
+  assert.ok(ids().includes(0),'near-plane cuts through the wall: no masking');
+  const oblique=room({rotate:true});oblique.frame();assert.deepEqual(oblique.ids(),all);
+});
+
+test('occlusion matches independent corner rays from all four sides, including tilted mobile views',()=>{
+  const {frame,camera,parts,original,ids}=room();
+  const wall=new T.Box3(new T.Vector3(-1.7,-.2,-6.7),new T.Vector3(1.7,3.2,-3.3));
+  const ray=new T.Ray(),v=new T.Vector3(),hit=new T.Vector3();
+  let hidden=0;
+  for(let i=0;i<64;i++){
+    const a=i*Math.PI/32;
+    camera.position.set(7*Math.sin(a),1.7+.5*Math.cos(a*3),-5+7*Math.cos(a));
+    camera.lookAt(0,1.4,-5);camera.rotateZ(.05*Math.sin(a));camera.aspect=i%2?2.16:.51;
+    const frustum=frame(),kept=new Set(ids());
+    for(let k=0;k<40;k++){
+      if(kept.has(k))continue;
+      const box=parts.geometry.boundingBox.clone().applyMatrix4(new T.Matrix4().fromArray(original,16*k)).expandByScalar(.09);
+      if(!frustum.intersectsBox(box))continue;
+      hidden++;
+      for(let j=0;j<8;j++){
+        v.set(j&1?box.max.x:box.min.x,j&2?box.max.y:box.min.y,j&4?box.max.z:box.min.z);
+        ray.origin.copy(camera.position);ray.direction.subVectors(v,ray.origin).normalize();
+        assert.ok(ray.intersectBox(wall,hit),'an omitted corner can see the camera');
+        assert.ok(hit.distanceTo(ray.origin)<v.distanceTo(ray.origin),'the wall is behind the corner');
+      }
+    }
+  }
+  assert.ok(hidden>30);
+});
