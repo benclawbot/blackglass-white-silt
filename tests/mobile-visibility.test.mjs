@@ -164,3 +164,32 @@ test('nonindexed trunks and printed surfaces retain original vertices, winding a
     assert.deepEqual(geo.index.array,expected);assert.deepEqual(geo.attributes.position.array,xyz);
   }
 });
+
+test('only the marked mirror can crop geometry, and only within its own padded scissor volume',()=>{
+  const {scene,world,camera,frame}=setup();
+  const mesh=boxes(world,'Works / beam'),src=mesh.instanceMatrix.array.slice();
+  const mirror=camera.clone();mirror.aspect=4/3;
+  const target={width:192,height:144,scissor:new T.Vector4(18,20,91,79),scissorTest:true};
+  mirror.userData.siltReflection=target;
+  installMobileVisibility(T,scene,camera);
+  frame();const mainCount=mesh.count,main=mesh.instanceMatrix.array.slice(0,mainCount*16);
+  for(let i=0;i<8;i++){
+    mirror.rotation.y=i*.78;target.scissor.x=12+i*9;
+    frame(mirror,target);
+    const sub=mirror.clone();
+    sub.setViewOffset(192,144,target.scissor.x,144-20-79,91,79);sub.updateMatrixWorld();
+    const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(sub.projectionMatrix,sub.matrixWorldInverse));
+    let n=0;
+    for(let k=0;k<140;k++){
+      const transform=new T.Matrix4().fromArray(src,16*k).premultiply(world.matrixWorld);
+      const box=mesh.geometry.boundingBox.clone().applyMatrix4(transform).expandByScalar(.09);
+      if(!frustum.intersectsBox(box))continue;
+      assert.deepEqual(mesh.instanceMatrix.array.slice(16*n,16*n+16),src.slice(16*k,16*k+16));n++;
+    }
+    assert.equal(mesh.count,n);
+    frame();assert.equal(mesh.count,mainCount);
+    assert.deepEqual(mesh.instanceMatrix.array.slice(0,mainCount*16),main);
+  }
+  frame(mirror,{});assert.equal(mesh.count,140);
+  frame(mirror,target,true);assert.equal(mesh.count,140);
+});

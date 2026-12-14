@@ -367,3 +367,21 @@ single-player; existing mission and hit rules are unchanged.
 
 Verification uses regression tests, paired software WebGL scenes and
 phone-sized Chromium checks, not physical Android FPS measurements.
+
+## V28 — Mission briefings and graphics recovery
+
+[Build brief](docs/V28-BUILD-BRIEF.md). White Silt remains a solo game;
+mission and hit rules are unchanged.
+
+- Selecting another level previews its own rendered location and a concise
+  briefing before Load. The Bodycam overlay identifies the actual sector.
+- The wash has posted inspection sheets and warning plates, with more
+  overhead structure in the Pump Hall, Freight and other interiors.
+- Crew silhouettes and settle poses distinguish their loads. Long cues stay
+  in the world as you turn; air sounds respond to actual room openings.
+- Puddle reflections use a smaller rendered region and cull eligible unseen
+  detail. If WebGL can restore, the game redraws successfully before handing
+  the interrupted run back in Pause. Reload remains a fallback.
+
+Browser and rendering checks use software WebGL. Physical Android frame rate
+has not been measured.

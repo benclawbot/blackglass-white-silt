@@ -49,3 +49,17 @@ test('two repeated GPU overhead samples above five percent step the lens down',(
  budget.overhead(.073);assert.equal(budget.tier,1);
  budget.overhead(.062);budget.overhead(.061);assert.equal(budget.tier,0);
 });
+
+test('menu and rotation breaks do not promote a struggling lens or credit paused time as headroom',()=>{
+ const budget=createCapturePressure(true);
+ for(let i=0;i<60;i++)budget.sample(45);
+ assert.equal(budget.tier,0);
+ for(let i=0;i<5;i++){
+  for(let n=0;n<360;n++)budget.sample(16.6);
+  budget.rebase();
+  assert.equal(budget.tier,0);
+ }
+ for(let n=0;n<660;n++)budget.sample(16.6);
+ assert.equal(budget.tier,1);
+ budget.reset();assert.equal(budget.tier,2);
+});

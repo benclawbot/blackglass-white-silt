@@ -72,7 +72,7 @@ function staticBatch(T,mesh){
 // Terrain already has row-major triangles. Keep them in their existing
 // relative order; skip contiguous strips only if the entire strip misses.
 // Vertex data and all game-space height/collision functions are untouched.
-function staticIndex(T,mesh,stride=8*6){
+function staticIndex(T,mesh,stride){
   const geo=mesh.geometry,index=geo.index;
   const n=Math.ceil(index.count/stride);
   const src=index.array.slice(), points=geo.attributes.position;
@@ -107,7 +107,7 @@ function staticIndex(T,mesh,stride=8*6){
 }
 
 export function installMobileVisibility(T,scene,camera){
-  const chunks=[],clip=new T.Matrix4(),last=new T.Matrix4(),frustum=new T.Frustum();
+  const chunks=[],crop=new T.Matrix4(),clip=new T.Matrix4(),last=new T.Matrix4(),frustum=new T.Frustum();
   // Only the permanently bolted parts. Doors, lever and rotor must keep
   // their animated transforms, timers and mutable per-instance colours.
   const fixed=new Set(['Service plinth and relay cabinet','Signal mast and cable',
@@ -139,8 +139,15 @@ export function installMobileVisibility(T,scene,camera){
       chunks.push(staticIndex(T,obj,90));
     }else if(sector&&obj.geometry?.index&&obj.name==='Works / field notes'){
       chunks.push(staticIndex(T,obj,6));
-    }else if(obj.geometry?.index&&(obj.name==='Wet aggregate, silt and slush'||obj.name==='Works / frozen aggregate')){
-      chunks.push(staticIndex(T,obj));
+    }else if(obj.geometry?.index&&obj.name==='Wet aggregate, silt and slush'){
+      // 98 cells per strip. Eight used to span unrelated opposite banks at
+      // each row boundary; seven divides the row with no wraparound.
+      chunks.push(staticIndex(T,obj,7*6));
+    }else if(obj.geometry?.index&&obj.name==='Works / frozen aggregate'){
+      // Rooms have a quad per tile. Outdoor grades have 4x4 subtiles.
+      // Keep each row of each tile independent even across solid gaps.
+      const dense=obj.geometry.parameters?.widthSegments>40;
+      chunks.push(staticIndex(T,obj,dense?4*6:6));
     }else if(obj.geometry?.index&&leaves.has(obj.name)){
       chunks.push(staticIndex(T,obj,12)); // paired, intersecting atlas cards
     }else if(sector&&obj.geometry?.index&&obj.name.startsWith('Ground traces / ')){
@@ -196,13 +203,22 @@ export function installMobileVisibility(T,scene,camera){
   }
   scene.onBeforeRender=function(renderer,world,eye,target){
     before?.call(this,renderer,world,eye,target);
-    // A puddle sees a different view. Shadow casters outside the player's
-    // view can affect it too, so these passes keep their complete geometry.
-    if(eye!==camera||target||(renderer.shadowMap?.enabled&&shadowPass())){
+    // The shallow mirror supplies its own oblique view, not the player's.
+    // Restore full geometry for other targets and actual shadow bakes.
+    const mirror=target&&eye.userData?.siltReflection===target;
+    if((!mirror&&(eye!==camera||target))||(renderer.shadowMap?.enabled&&shadowPass())){
       if(clipped){for(const update of chunks)update(null);clipped=false;}
       return;
     }
     clip.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse);
+    if(mirror&&target.scissorTest){
+      // Shrink the clip volume (not the projection sent to the GPU) to
+      // exactly the padded rectangle used for this particular reflection.
+      const {width:w,height:h,scissor:s}=target;
+      const x=w/s.z,y=h/s.w;
+      crop.set(x,0,0,x-1-2*s.x/s.z,0,y,0,y-1-2*s.y/s.w,0,0,1,0,0,0,0,1);
+      clip.premultiply(crop);
+    }
     if(clipped&&clip.equals(last))return;
     last.copy(clip);clipped=true;
     frustum.setFromProjectionMatrix(clip);

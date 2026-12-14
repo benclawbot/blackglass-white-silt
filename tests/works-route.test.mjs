@@ -68,7 +68,22 @@ test('the shared entrance planes match opaque wall geometry on both sides',()=>{
 test('one 512 atlas for direction blades; static geometry stays within 5% of the old quarry',()=>{
   const signs=scene.getObjectByName('Route blades • works and freight');
   assert.equal(signs.material.map.image.width,512);assert.equal(signs.material.map.image.height,512);
-  assert.equal(signs.geometry.index.count,(8+10)*6);
+  const pos=signs.geometry.attributes.position,uv=signs.geometry.attributes.uv;
+  const gates=w.open.entranceWalls;
+  assert.equal(signs.geometry.index.count,(8+1+2*gates.length+10)*6);
+  // Count the actual panels, not just the total. The navigation arrows,
+  // header and mounted door prints, and frosted panes are distinct regions.
+  for(let q=0;q<pos.count/4;q++){
+    const v=Array.from({length:4},(_,i)=>(1-uv.getY(q*4+i))*512);
+    if(q<8)assert(v.every(y=>y>q*42&&y<(q+1)*42));
+    else if(q<9+2*gates.length)assert(v.every(y=>y>336&&y<448));
+    else assert(v.every(y=>y>448&&y<512));
+  }
+  for(const [k,[inner,outer,z]] of gates.entries())for(let i=0;i<8;i++){
+    const n=(9+2*k)*4+i;
+    assert(Math.abs(pos.getX(n)-(inner+outer)/2)<.48);
+    assert(pos.getZ(n)>z+.1545&&pos.getZ(n)<z+.18);
+  }
   let triangles=0,batches=0;
   scene.traverse(o=>{if(o.isMesh){
     triangles+=(o.geometry.index?.count||o.geometry.attributes.position.count)/3*(o.count||1);

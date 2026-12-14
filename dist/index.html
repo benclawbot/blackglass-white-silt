@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111921"><meta name="description" content="BLACKGLASS: White Silt. An original stormbound first-person campaign slice.">
-<meta name="white-silt-build" content="v27">
+<meta name="white-silt-build" content="v28">
 <title>BLACKGLASS / White Silt</title><link rel="stylesheet" href="./screen.css"></head><body>
 <main id="world" aria-label="White Silt game"><div id="film"></div><div id="captureCrack" aria-hidden="true"></div><div id="fall"></div></main>
 <section id="hud" aria-label="Mission status" hidden>
@@ -17,7 +17,7 @@
   <div id="ammo" role="group" aria-label="Ammunition"><span id="rounds"></span><span id="capacity">/08</span></div>
 </div>
 <div id="captureHud" aria-hidden="true" hidden>
-  <div class="captureMeta"><span class="captureLive"><i></i>REC</span><span id="captureClock">00:00:00</span><span class="captureId">WS / 01</span><span id="captureBattery">100%</span></div>
+  <div class="captureMeta"><span class="captureLive"><i></i>REC</span><span id="captureClock">00:00:00</span><span id="captureId" class="captureId">WS / FR</span><span id="captureBattery">100%</span></div>
 </div>
 <i id="reticle" aria-hidden="true"></i><span id="impact" role="alert"></span>
 <button id="menu" type="button" aria-label="Pause game and open menu" aria-controls="end" aria-keyshortcuts="Escape P" title="Pause · Esc / P">PAUSE</button>
@@ -25,12 +25,18 @@
 <div id="controls"><button id="focus" type="button" aria-label="Toggle focus" aria-pressed="false">FOCUS</button><button id="stick" aria-label="Move"><i></i></button><button id="fire" aria-label="Fire or drag to aim"><i></i><span>FIRE</span></button></div>
 </section>
 <section id="cover" class="plate" aria-label="White Silt title">
+<div id="titlePreview" hidden aria-hidden="true"></div>
 <div id="titleBrief" class="briefPage">
-<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V27</span></div>
-<h1>WHITE<br><em>SILT</em></h1>
+<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V28</span></div>
+<h1 id="siltTitle" aria-live="polite" aria-atomic="true"><span id="headline">WHITE</span><br><em id="headlineTail">SILT</em></h1>
+<div id="missionLabel"><strong id="placeName">Quarry wash · Snowstorm</strong><span id="modeName">Crew evacuation</span></div>
 <p id="synopsis">The quarry alarms died in the storm. Reach the relay, restore the lift, and get the crew out.</p>
 <p id="chapterBadge" aria-live="polite" hidden></p>
-<div class="chapterRow"><label for="chapterSelect">Level</label><select id="chapterSelect"><option value="">Original Field Record</option></select></div>
+<div id="browse" class="chapterRow">
+  <button type="button" id="briefPrev" aria-label="Preview previous level">‹</button>
+  <select id="chapterSelect" aria-label="Preview level" aria-describedby="missionLabel synopsis chapterBadge" autocomplete="off"><option value="">Field Record</option></select>
+  <button type="button" id="briefNext" aria-label="Preview next level">›</button>
+</div>
 <div id="titleActions" class="menuRow">
   <button id="continueGame" type="button" hidden>RESUME</button>
   <button id="chapterGo" type="button" hidden>LOAD LEVEL</button>
@@ -103,12 +109,17 @@
 
  <div class="chapterRow" id="switchLevel">
    <label for="pauseSelect">Level</label>
-   <select id="pauseSelect" aria-label="Select a level"><option value="">Field Record</option></select>
+   <select id="pauseSelect" aria-label="Select a level" autocomplete="off"><option value="">Field Record</option></select>
    <button id="pauseLoad" type="button">LOAD</button>
    <button id="reset" type="button" class="muted">RESTART</button>
  </div>
  <p id="switchNotice" role="status" hidden></p>
  </div>
+ <aside id="switchSheet" hidden aria-live="polite" aria-labelledby="switchTitle">
+  <div id="switchStill"><small id="switchPlace"></small><h3 id="switchTitle"></h3></div>
+  <p id="switchBrief"></p>
+  <button id="switchCancel" class="muted" type="button">‹ BACK TO FIELD LOG</button>
+ </aside>
  <aside id="routeSheet" aria-labelledby="routeTitle">
   <header><h3 id="routeTitle">FIELD LOG</h3><span id="runClock"></span></header>
   <div class="survey">

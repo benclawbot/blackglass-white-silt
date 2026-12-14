@@ -350,7 +350,31 @@ function makeFloor(T,ground,size,palette,maps,rows){
         ${maps.theme==='pumps'?'outgoingLight+=vec3(.012,.08,.105)*streak*(.23+frost.g);':''}
         outgoingLight*=mix(vec3(1.),vec3(.34,.42,.56),lightField.g);
         ${({
-          pumps:'outgoingLight+=lightField.a*vec3(.058,.225,.27)*(.22+.78*glint);',
+          pumps:`
+            outgoingLight+=lightField.a*vec3(.058,.225,.27)*(.22+.78*glint);
+            // Analytic reflection of the hanging maintenance lights. The
+            // distorted horizon line tracks the eye, not the floor UVs.
+            vec2 image=yardPos+(yardPos-cameraPosition.xz)*3.237/max(.38,cameraPosition.y);
+            vec2 drag=vec2(.064*ring+.038*dith+swell*3.7,.25*dith-.14*ring);
+            vec2 d=image+drag-vec2(0.,6.);
+            vec3 dx=abs(d.x-vec3(-6.8,6.8,13.6));
+            float band=min(dx.x,min(dx.y,dx.z));
+            float amount=(1.-smoothstep(.0,.28,band))+.27*(1.-smoothstep(.0,1.09,band));
+            outgoingLight+=vec3(.77,.32,.085)*amount*puddle*
+              (1.-smoothstep(.91,1.67,abs(d.y)))*(.28+.44*grain.g);
+            // The three illuminated dials on the entrance wall are close
+            // to the water. Intersect the reflected eye ray with their
+            // actual plane and shear the resulting imprint with ripples.
+            float k=clamp((15.126-cameraPosition.x)/max(.02,yardPos.x-cameraPosition.x),1.,48.);
+            vec2 panel=vec2(cameraPosition.z-6.+(yardPos.y-cameraPosition.z)*k,
+                            cameraPosition.y*(k-1.))+drag*.47;
+            float cabinet=(1.-smoothstep(1.22,1.92,abs(panel.x)))*(1.-smoothstep(2.83,3.25,panel.y));
+            vec2 gauge=vec2(panel.x-1.25*clamp(floor(.5+panel.x*.8),-1.,1.),panel.y-1.78);
+            float face=1.-smoothstep(.051,.206,dot(gauge,gauge));
+            float lamp=1.-smoothstep(.012,.104,abs(panel.y-2.984));
+            outgoingLight=mix(outgoingLight,outgoingLight*.45+
+              vec3(.46,.34,.19)*face+vec3(.12,.35,.38)*lamp,cabinet*puddle*(.31+.35*grain.r));
+          `,
           kilns:'outgoingLight+=lightField.a*vec3(.22,.052,.01)*(.50+.5*grain.g);',
           glass:'outgoingLight+=lightField.a*vec3(.23,.23,.173)*(.24+.76*grain.g);',
           archive:`
@@ -569,6 +593,14 @@ function makeSky(T,maps,air){
   return sky;
 }
 
+// A single plan for the suspended beds and their leaves. Garlands follow
+// the actual roof joints; neither new textures nor per-frame billboards.
+function hangingBeds({cx,cz},place){
+  for(const k of [4,2,-1,-4,-5])for(const d of [-1,1]){
+    const x=cx+d*(k%2===0?2.65:4.7),z=cz+5.1*k;
+    place(x,3.74+.42*Math.cos(k*3.91+d*1.7),z,d);
+  }
+}
 function winterEdges(T,group,maps,random,size,clumps,forest){
   const pos=[],uv=[],tone=[],index=[];
   function atlas(x,y,z,h,tile,shade){
@@ -607,6 +639,14 @@ function winterEdges(T,group,maps,random,size,clumps,forest){
     atlas(x,h-.3,z,maps.theme==='glass'?1.7+random()*2.48:4.4+random()*9,Math.floor(random()*4),.65+random()*.73);
   finish(maps.pine,'Works / breakline spruce');
   for(const {x,z} of clumps)atlas(x,-.054,z,maps.theme==='glass'?.96+random()*1.25:.62+random()*.63,Math.floor(random()*8),.92+random()*.71);
+  if(maps.theme==='glass')hangingBeds(size,(x,y,z,d)=>{
+    for(let j=-3;j<=3;j++){
+      const a=.84+.70*random(),u=x+j*.337;
+      atlas(u,y+.111,z,a,Math.floor(random()*8),1.56);
+      // Smaller trailing fronds wrap over the edge.
+      if(j!==d)atlas(u,y+.02,z+.357,-Math.min(a*.85,y-2.3),Math.floor(random()*8),1.31);
+    }
+  });
   finish(maps.weed,'Works / seam grass');
 }
 
@@ -980,7 +1020,41 @@ function workshops(T,root,theme,palette,maps){
           for(let d of [-1,1])bar(0x45687a,cx,top-1.3,z+d*.38,w,.32,.32,'drum',0,Math.PI/2);
         }
       }
-      if(!wet){
+      if(wet){
+        // The entrance corridor's cyan pipes drop through a travelling
+        // service saddle. The bypass returns into the main, not thin air.
+        for(const x of [6.8,13.6,-6.8]){
+          for(const d of [-1,1]){
+            const z=6+d*.38;
+            bar(0x8f9793,x,4.91,z,.5,.3,.5,'drum',0,Math.PI/2);
+            for(const u of [-.25,.25])bar(0x845236,x+u,4.91,z,.46,.12,.46,'drum',0,Math.PI/2);
+            const a=6+1.94*d;
+            bar(steel,x,4.54,a,.084,2.49,.085);
+            bar(0x899da1,x,5.48,a,.14,.16,.17);
+            bar(0x738785,x,3.49,a,.21,.38,.16);
+            bar(0xe97824,x,4.21,6+1.52*d,.26,1.29,.26,'drum');
+            bar(0xda7128,x,4.81,6+.95*d,.27,1.22,.27,'drum',0,0,Math.PI/2);
+            for(const y of [3.69,4.74])bar(0xab5c34,x,y,6+1.52*d,.37,.27,.37,'drum');
+          }
+          bar(0xe37825,x,3.62,6,.28,3.12,.28,'drum',0,0,Math.PI/2);
+          bar(0x304c57,x,3.4,6,.37,.145,4.2);
+          bar(0xc2d6d2,x,3.295,6,.26,.066,2.9);
+          bar(0xffce84,x,3.237,6,.17,.063,2.68,'light');
+          for(const d of [-1,1])bar(0x809799,x,3.615,6+.59*d,.36,.151,.36,'drum',0,0,Math.PI/2);
+        }
+      }else{
+        // Inset coffers frame the amber work lamps without flattening
+        // the deep wood ceiling into a single unbroken dark plane.
+        for(let n=-6;n<=6;n++){
+          const z=6+n*6.8;
+          bar(0x91562a,cx,4.72,z,w,.09,.422);
+          for(const d of [-1,1])bar(0xc29858,cx,4.77,z+d*.189,w,.038,.048);
+        }
+        for(let i=-5;i<=5;i++){
+          const x=cx+i*6.8;
+          bar(0x91562a,x,4.816,cz,.44,.067,h);
+          for(const d of [-1,1])bar(0xc29858,x+d*.211,4.8,cz,.04,.04,h);
+        }
         for(const {row,col,x,z} of cells)if(row%2===0&&col%2===0){
           bar(0x372214,x,4.94,z,.05,.8,.05);
           bar(0xba8c51,x,4.5,z,.64,.22,.64,'jet');
@@ -1002,6 +1076,15 @@ function workshops(T,root,theme,palette,maps){
         }
       }
       for(let n=-8;n<=8;n++)bar(0x7a9b97,cx,6.2,cz+n*5.1,w,.09,.075);
+      hangingBeds({cx,cz},(x,y,z)=>{
+        bar(0x805334,x,y,z,2.55,.275,.62);
+        bar(0x463a2c,x,y+.129,z,2.64,.075,.684);
+        bar(0xffe6bc,x,y-.151,z,1.81,.04,.286,'light');
+        for(const d of [-1,1]){
+          bar(0x384440,x+d*1.065,(6.2+y)/2,z,.039,6.2-y,.04);
+          bar(0x384440,x+d*1.065,y,z,.084,.359,.721);
+        }
+      });
       for(const {x,z,row,col} of cells)if((3*row+col)%11===1){
         const rail=4.35+.39*Math.sin(x+z);
         for(let side of [-1,1])bar(0x344844,x+side*.98,(6.2+rail)/2,z,.035,6.2-rail,.035);
@@ -1010,6 +1093,40 @@ function workshops(T,root,theme,palette,maps){
       }
     }
     if(theme==='freight'){
+      // Looking west from the loading shed: a low travelling spreader
+      // crosses the whole berth. Both feet land on solid apron cells;
+      // the lower steelwork hangs clear of the stacked containers.
+      const x=-9.9,z=2.67,yellow=0xe9982e;
+      for(const side of [-1,1]){
+        const a=x+side*.68;
+        for(const foot of [12.8,-14.4]){
+          bar(yellow,a,5.62,foot,.55,6.3,.56);
+          bar(oil,a,2.79,foot,.77,.34,.78);
+          bar(0xc46a2b,a,7.8,foot-Math.sign(foot)*1.1,.27,.35,3.05,'beam',0,0,Math.sign(foot)*.64);
+        }
+        bar(yellow,a,8.7,-.8,.38,.81,28.2);
+        bar(oil,a,8.27,-.8,.51,.086,28.3);
+        bar(0xbb6025,a,9.92,-.8,.13,.145,28.2);
+        for(let i=0;i<11;i++)bar(yellow,a,9.5,12-i*2.56,.112,.13,2.73,'beam',0,0,i%2?.31:-.31);
+        for(const d of [-1,1]){
+          const b=z+1.18*d;
+          bar(steel,a,7.99,b,.53,.63,.89);
+          bar(oil,a,6.99,b,.048,2.35,.053);
+          bar(0x826548,a,6.99,b+.114,.034,2.35,.034);
+          bar(0x392e26,a,5.82,b,.249,.84,.28);
+          bar(oil,a,5.31,b,.26,.32,.46);
+        }
+        bar(yellow,a,5.71,z,.32,.64,3.98);
+        for(let j=-3;j<=3;j++)bar(steel,a,5.705,z+j*.542,.341,.681,.204,'beam',0,0,.49);
+      }
+      bar(0x824021,x,8.04,z,2.13,.49,4.36);
+      bar(oil,x,7.72,z,2.1,.23,3.41);
+      bar(yellow,x,5.66,z,1.65,.23,3.44);
+      bar(0x373235,x,5.573,z,1.68,.2,3.19);
+      for(const side of [-1,1]){
+        bar(0xffdda8,x+.96,7.83,z+1.87*side,.163,.19,.32);
+        bar(oil,x,5.61,z+side*1.858,1.71,.267,.147);
+      }
       // Three deep orange portal cranes: runway, truss, trolley and hook.
       for(let k=0;k<3;k++){
         const x=11.6+k*17;
@@ -1229,6 +1346,14 @@ export function buildCampaignWorld(T,scene,plan,manager){
         data[(j*fw+i)*4]*=1-power*val*val;
       }
   }
+  // Bake the gantry and tray shadows into the existing floor field. No
+  // alpha planes, dynamic light, shadow map or extra material sample.
+  if(theme==='freight'){
+    for(let z=-14;z<=13;z+=1.25)stamp(-7.92,z+4,1.31,1.51,.31);
+    stamp(-8.02,6.37,1.79,3.07,.59);
+    stamp(-8.12,6.37,1.12,2.41,.27);
+  }
+  if(theme==='glass')hangingBeds(size,(x,y,z)=>stamp(x+1.01,z+1.72,2.61,.84,.51));
   const traces=dressing(T,root,theme,ground,stamp);
   const silhouettes={relay:.06,kilns:.21,freight:.51,turbine:.074,reservoir:.85,lift:.19,beacon:.084};
   const cargo=[0xb22e1f,0xc99938,0x31567a,0x992c1c,0x345f70,0x748287];

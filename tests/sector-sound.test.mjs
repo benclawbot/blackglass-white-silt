@@ -5,13 +5,13 @@ import {createSoundscape} from '../dist/soundscape.js';
 import {CAMPAIGN_LEVELS} from '../dist/campaign-levels.js';
 import {createCampaignMission,sectorGrid} from '../dist/campaign-mission.js';
 
-function fixture(id){
+function fixture(id,{open,mono=false}={}){
   const sources=[];
   const param=()=>({value:0,setTargetAtTime(v,t,k){assert(Number.isFinite(v+t)&&k>0);this.value=v},cancelScheduledValues(){}});
   const bus=()=>({connect(to){this.out=to},disconnect(){}});
   const ctx={state:'running',currentTime:0,sampleRate:48000,destination:bus(),
     createGain:()=>({...bus(),gain:param()}),createWaveShaper:bus,
-    createStereoPanner:()=>({...bus(),pan:param()}),
+    createStereoPanner:mono?undefined:()=>({...bus(),pan:param()}),
     createBiquadFilter:()=>({...bus(),frequency:param(),Q:param()}),
     createBuffer(n,length,sampleRate){
       const pcm=Array.from({length:n},()=>new Float32Array(length));
@@ -21,7 +21,7 @@ function fixture(id){
       start(time,offset=0){this.time=time;this.offset=offset;sources.push(this)},
       stop(){this.onended?.();this.ended=true}})
   };
-  const sound=createSoundscape({sector:id,contextFactory:()=>ctx});
+  const sound=createSoundscape({sector:id,contextFactory:()=>ctx,open});
   const plan=CAMPAIGN_LEVELS.find(l=>l.id===id),grid=sectorGrid(plan);
   const mission=createCampaignMission(plan,{random:()=>.2}),s=mission.state;
   const tick=(p,dt=.1)=>{ctx.currentTime+=dt;sound.update(dt,p,s)};
@@ -147,4 +147,61 @@ test('alternate pickup is acknowledged locally and the wrong archive desk has a 
   const replies=archive.cues(.356);
   assert.equal(replies.length,2);assert(replies[1].playbackRate.value<replies[0].playbackRate.value);
   archive.sound.dispose();
+});
+
+test('openings shape the wind in real indoor and outdoor maps with no extra probes or loop',()=>{
+  for(const id of ['relay','pumps']){
+    const grid=sectorGrid(CAMPAIGN_LEVELS.find(l=>l.id===id));
+    let calls=0;
+    const open=(x,z)=>{calls++;return grid.walkable(...grid.cell(x,z))};
+    const {s,beds,tick,sound}=fixture(id,{open});
+    const p={...grid.point(5,1),heading:0};
+    s.station={...p}; // no obstruction query to a distant station
+    const side=()=>{
+      calls=0;tick(p);assert(calls>0&&calls<=24);
+      const [l,r]=beds().map(src=>src.out.out.out.pan.value);
+      assert(l>=-1&&r<=1&&l<r);
+      return (l+r)/2;
+    };
+    const gap=side();assert(gap>.3);
+    calls=0;tick(p,.02);assert.equal(calls,0);
+    p.heading=Math.PI;
+    assert(Math.abs(side()+gap)<1e-6);
+    sound.setBodycam(1);assert(Math.abs(side())<gap);
+    assert.equal(beds().length,3);
+    sound.dispose();
+  }
+});
+
+test('symmetrical shelter leaves a centred wind bed, including when facing sideways',()=>{
+  const {s,beds,tick,sound}=fixture('pumps',{open:(x,z)=>Math.abs(x)<2});
+  const p={x:0,z:0,heading:0};s.station=p;
+  for(const yaw of [0,1.4,-1.4,Math.PI,0]){
+    p.heading=yaw;tick(p);
+    const [l,r]=beds().map(src=>src.out.out.out.pan.value);
+    assert(Math.abs(l+r)<1e-6);
+  }
+  sound.dispose();
+});
+
+test('long location cues retain their world position across a turn, recede and stop on pause',()=>{
+  for(const mono of [false,true]){
+    const {s,tick,cues,beds,sound}=fixture('glass',{mono});
+    const p={x:0,z:0,heading:0};
+    s.station={x:1.2,z:0};tick(p);s.cleared=1;tick(p);
+    const source=cues(1.078)[0],gain=source.out.gain,pos=source.out.out.pan;
+    const before=gain.value;
+    if(!mono)assert(pos.value>.8);
+    s.station.x=-30; // subsequent pointer mutation cannot move this event
+    p.heading=Math.PI;tick(p);
+    assert.equal(gain.value,before);
+    if(!mono)assert(pos.value<-.8);
+    p.x=-3;tick(p);assert(gain.value<before*.85);
+    p.x=1.1;tick(p);assert(gain.value<=before);
+    if(!mono)assert(Math.abs(pos.value)<.2);
+    assert.equal(cues(1.078).length,1);assert.equal(beds().length,3);
+    sound.stop('pause');assert(source.ended);
+    sound.start();tick(p);assert.equal(cues(1.078).length,1);
+    sound.dispose();
+  }
 });

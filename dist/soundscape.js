@@ -54,18 +54,28 @@ function obstruction(open,p,q,d){
   return thickness>0?.5+.5*smooth(.1,2.4,thickness):0;
 }
 const spokes=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[.707,-.707],[-.707,-.707]];
-// Keep authored roof / climate character; nearby hard boundaries add short
-// returns even outside. Sample only at the ambience rate, not per voice.
-function enclosure(open,p,roof){
+// Sum the same eight probes two ways: nearby walls shorten the return,
+// and their opposite vector points toward a gap. Project it onto the
+// listener's right axis. Equal walls cancel even in a narrow corridor.
+function enclosure(open,p,roof,room){
+  room.opening=0;
   if(!open)return roof;
-  let walls=0;
+  let walls=0,shelterX=0,shelterZ=0;
   for(let i=0;i<spokes.length;i++){
     const x=spokes[i][0],z=spokes[i][1];
-    if(!open(p.x+1.25*x,p.z+1.25*z))walls+=1;
-    else if(!open(p.x+2.85*x,p.z+2.85*z))walls+=.76;
-    else if(!open(p.x+5.4*x,p.z+5.4*z))walls+=.36;
+    let wall=0;
+    if(!open(p.x+1.25*x,p.z+1.25*z))wall=1;
+    else if(!open(p.x+2.85*x,p.z+2.85*z))wall=.76;
+    else if(!open(p.x+5.4*x,p.z+5.4*z))wall=.36;
+    walls+=wall;shelterX+=x*wall;shelterZ+=z*wall;
   }
+  const yaw=p.heading||0;
+  room.opening=clamp(.19*(shelterZ*Math.sin(yaw)-shelterX*Math.cos(yaw)),-.42,.42);
   return clamp(.83*roof+(.93-.6*roof)*walls/spokes.length);
+}
+const falloff=d=>1/(1+.075*d+.003*d*d);
+function bearingPan(dx,dz,yaw,range=Math.hypot(dx,dz)){
+  return .94*(dx*Math.cos(yaw)-dz*Math.sin(yaw))/Math.max(.75,range);
 }
 function decodePCM(data,out){
   let sample=0,k=16;
@@ -343,7 +353,7 @@ function createGraph(ctx,initialStrength){
     }
     voices.delete(rec);
   }
-  function clip(key,level,panAt=0,speed=1,priority=1,delay=0,lowpass=0,endPan=null,blocked=0){
+  function clip(key,level,panAt=0,speed=1,priority=1,delay=0,lowpass=0,endPan=null,blocked=0,origin=null,range=0){
     const time=now();
     if(level<.003)return;
     if(voices.size>=MAX_ONESHOTS){
@@ -379,10 +389,28 @@ function createGraph(ctx,initialStrength){
       pos.pan.linearRampToValueAtTime(endPan,at+.165);
     }
     const rec={src,vol,priority,at};voices.add(rec);
+    // Keep extended location sounds in the room, not in the listener's
+    // headphones. Copy the event position: task markers change on pickup.
+    // UI taps, centred acknowledgements and short transients stay untouched.
+    if(origin&&range>.25&&src.buffer.duration/speed>=.6){
+      rec.place={x:origin.x,z:origin.z,pan:pos.pan,width:1-.57*blocked,
+        ceiling:level,base:level/falloff(range)};
+    }
     src.onended=()=>{
       voices.delete(rec);src.disconnect();filter?.disconnect();vol.disconnect();pos.disconnect();wash?.disconnect();
     };
     src.start(at);
+  }
+  function orient(p){
+    // Use the existing voice set and ambience clock. No additional room
+    // probes, filters, nodes or per-frame scene queries for a moving sound.
+    for(const v of voices){
+      const a=v.place;
+      if(!a)continue;
+      const x=a.x-p.x,z=a.z-p.z,d=Math.hypot(x,z),yaw=p.heading||0;
+      if(a.pan)gainTo(a.pan,bearingPan(x,z,yaw,d)*a.width*(1-.36*strength),.038);
+      gainTo(v.vol.gain,Math.min(a.ceiling,a.base*falloff(d)),.067);
+    }
   }
   // Accumulate buffer time, not page time. Track the fan's exponential rate
   // changes at the existing low-frequency ambience tick. Pause, mute and
@@ -435,12 +463,13 @@ function createGraph(ctx,initialStrength){
     const gust=1+strength*(-.21+drive*(.81+.19*Math.sin(t*7.23)));
     const wet=(1-.75*indoors)*(.78+.36*front)*wind*gust;
     const tone=(.82+.31*front)*Math.pow(.117,indoors);
-    gainTo(l.vol.gain,.072*wet*(1+sweep),.135);
-    gainTo(r.vol.gain,.068*wet*(1-sweep),.16);
+    gainTo(l.vol.gain,.072*wet*(1+sweep)*(1-.5*Math.max(0,opening)),.135);
+    gainTo(r.vol.gain,.068*wet*(1-sweep)*(1+.5*Math.min(0,opening)),.16);
     gainTo(l.tone.frequency,5620*tone,.10);gainTo(r.tone.frequency,5090*tone,.10);
     if(l.pos.pan){
       const width=(.69-.415*indoors)*(1-.46*strength);
-      gainTo(l.pos.pan,opening-width,.108);gainTo(r.pos.pan,opening+width,.108);
+      const side=clamp(opening*(1-.26*strength),width-1,1-width);
+      gainTo(l.pos.pan,side-width,.108);gainTo(r.pos.pan,side+width,.108);
     }
     gainTo(m.vol.gain,generator,.131);
     advance(m.cursor,now());m.cursor.target=pitch;
@@ -454,11 +483,12 @@ function createGraph(ctx,initialStrength){
     gainTo(main.gain,active?.94:0,active?.015:.008);
   }
   setBodycam(initialStrength);
-  return {clip,start,stop,beds,audible,setBodycam,transient,condition};
+  return {clip,start,stop,beds,orient,audible,setBodycam,transient,condition};
 }
 
 export function createSoundscape({muted=false,contextFactory=null,sector=null,open=null,onStatus=null}={}){
   const mix=Object.hasOwn(sectorMix,sector)?sectorMix[sector]:null;
+  const room={opening:0};
   let ctx,graph,active=false,playing=false,disposed=false,hidden=false;
   let prev=null,actors=new Map(),nextStep=.36,foot=-1,lastSpeed=0,sinceTick=0;
   let nextAir=3.3,effort=0,breath=0,elapsed=0,listener={x:0,z:6,heading:0};
@@ -618,18 +648,17 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
     release();actors.clear();variants.clear();
   }
   function pan(x,z){
-    const a=listener.heading||0,dx=x-listener.x,dz=z-listener.z;
-    return .94*(dx*Math.cos(a)-dz*Math.sin(a))/Math.max(.75,Math.hypot(dx,dz));
+    return bearingPan(x-listener.x,z-listener.z,listener.heading||0);
   }
   function distance(p){return Math.hypot(listener.x-p.x,listener.z-p.z)}
   function spatial(key,at,gain,speed=1,priority=1,delay=0){
     const d=distance(at);
-    const rolloff=1/(1+.075*d+.003*d*d);
+    const rolloff=falloff(d);
     const dark=d<2.6?0:Math.max(1560,9400/(1+d*.156));
     const wall=obstruction(open,listener,at,d);
     const cutoff=wall?Math.min(dark||12000,9700*Math.exp(-2.58*wall)):dark;
     graph.clip(key,gain*rolloff*(1-.72*wall),pan(at.x,at.z)*(1-.57*wall),
-      speed,priority,delay,cutoff,null,wall);
+      speed,priority,delay,cutoff,null,wall,at,d);
   }
   function cue(kind='shot',placed){
     if(!audible())return;
@@ -877,13 +906,15 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
       elapsed+=dt;sinceTick-=dt;
       graph.condition(Number.isFinite(s.hp)&&s.maxHp>0?s.hp/s.maxHp:1);
       if(!prev||sinceTick<=0){
+        graph.orient(p);
         if(mix){
           const at=s.station||{x:0,z:-8};
           const range=distance(at),wall=obstruction(open,p,at,range);
           const distanceBlend=1/(1+.027*range);
           const pulse=.86+.14*Math.sin(elapsed*.73);
-          graph.beds(elapsed,enclosure(open,p,mix.damp),mix.motor*(.26+.74*distanceBlend)*pulse*(1-.65*wall),
-            mix.rate+.042*Math.sin(elapsed*.45),pan(at.x,at.z)*.77*(1-.57*wall),.06*Math.cos(elapsed*.21),
+          const indoors=enclosure(open,p,mix.damp,room);
+          graph.beds(elapsed,indoors,mix.motor*(.26+.74*distanceBlend)*pulse*(1-.65*wall),
+            mix.rate+.042*Math.sin(elapsed*.45),pan(at.x,at.z)*.77*(1-.57*wall),room.opening,
             mix.cut*(1-.7*wall),mix.air,clamp(lastSpeed/5.25));
         }else{
           const bay=smooth(1.48,3.72,p.x)*(1-smooth(2.82,3.37,Math.abs(p.z+40)));
@@ -896,8 +927,9 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
           const direct=pan(machine.x,machine.z);
           const level=((furnace?.113:.062)+.079*power)*(1-.69*blocked);
           const cutoff=furnace?340+(1-blocked)*near*near*(4380+940*power):3500*(1-.72*blocked);
-          const opening=bay*.58*pan(1.58,-40);
-          graph.beds(elapsed,enclosure(open,p,Math.max(bay,cage*.84)),level*near**1.48,
+          const indoors=enclosure(open,p,Math.max(bay,cage*.84),room);
+          const opening=bay*.58*pan(1.58,-40)+(1-bay)*room.opening;
+          graph.beds(elapsed,indoors,level*near**1.48,
             .79+.25*power,direct*.74*(1-.6*blocked),opening,cutoff,1,clamp(lastSpeed/5.25));
         }
         sinceTick=.082;

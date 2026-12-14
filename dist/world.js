@@ -857,6 +857,10 @@ export function buildWorld(T, scene, renderer, terrainManager) {
     girder(oxide,0,deck+.179,z,6.4,.1,.49);
     for(const s of [-1,1])beam(V(3.11*s,deck-.5,z),V(2.37*s,deck,z),.167);
     if(z===-23){
+      // Snow-capped header is part of the wall, not another route prompt.
+      for(const side of [-1,1])girder(iron,side*1.09,deck+.71,z-.061,.078,1.43,.16);
+      girder(tar,0,deck+1.03,z,3.17,.815,.134);
+      girder(0xd1d2ce,0,deck+1.465,z,3.24,.081,.213);
       beam(V(-4,deck+.41,z),V(4,deck+.41,z),.143,steel,0x7e6d59,barrel);
       sign(-1.06,deck+.03,z+.285,2.44,'WEST WORKS','left');
       sign(.97,deck+.03,z+.285,2.16,'PUMPS','up');
@@ -980,6 +984,9 @@ export function buildWorld(T, scene, renderer, terrainManager) {
     const canvas=document.createElement('canvas');canvas.width=canvas.height=512;
     const q=canvas.getContext('2d');if(!q?.fillText)return;
     const p=[],uv=[],idx=[];
+    // Eight 42px rows, a 112px strip of door stock, four frosted panes.
+    // Print in the old 56px drawing coordinates so arrows retain their shape.
+    q.save();q.scale(1,.75);
     for(const [i,{x,y,z,w,h,label,arrow}] of signs.entries()){
       const y0=i*56, left=arrow!=='right';
       q.fillStyle='#1c2529';q.fillRect(0,y0,512,56);
@@ -997,9 +1004,54 @@ export function buildWorld(T, scene, renderer, terrainManager) {
       const a=p.length/3;
       for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]]){
         p.push(x+(u-.5)*w,y+(v-.5)*h,z+.044);
-        uv.push(u,1-(y0+55-v*54)/512);
+        uv.push(u,1-(y0+54-v*52)*.75/512);
       }
       idx.push(a,a+1,a+2,a,a+2,a+3);
+    }
+    q.restore();
+    const ink='#18242b',paper='#d7c9a9',amber='#cb8531';
+    function inkBlock(color,x,y,w,h){q.fillStyle=color;q.fillRect(x,336+y,w,h)}
+    function inkType(color,text,x,y,px,width){
+      q.fillStyle=color;q.font='bold '+px+'px DejaVu Sans, sans-serif';
+      q.textAlign='center';q.textBaseline='middle';q.fillText(text,x,336+y,width);
+    }
+    inkBlock(ink,0,0,512,112);
+    // Enameled three-stack factory mark, scratched frame, fasteners.
+    inkBlock(paper,6,7,337,98);inkBlock('#223b49',9,10,331,92);
+    inkBlock(amber,20,21,56,70);
+    for(let i=0;i<3;i++)inkBlock(ink,28+i*15,54-i*9,10,26+i*9);
+    inkType(paper,'WASH PLANT',205,50,50,240);
+    inkBlock('#71858b',90,76,229,2);
+    inkType(paper,'04    /    TRANSFER WORKS',203,87,12,217);
+    for(const x of [13,336])for(const y of [15,96])inkBlock('#a78b62',x,y,4,4);
+    // Warning tags and clipped inspection sheets live on the actual doors.
+    inkBlock(paper,350,0,88,61);inkBlock('#922f1e',353,3,82,24);
+    inkType('#e9d9bd','CAUTION',394,16,17,74);
+    inkType(ink,'ISOLATED',394,40,17,76);inkBlock(ink,360,51,66,3);
+    inkBlock('#b5a78c',442,3,68,105);inkBlock('#d4caad',445,5,62,100);
+    inkBlock('#6a4f38',465,5,20,6);
+    inkType(ink,'SHIFT  04',476,21,11,55);
+    for(let i=0;i<9;i++){
+      inkBlock('#888678',450,31+i*7,52,1);
+      inkBlock(i===6?'#a14124':'#52555d',452,28+i*7,9+(i*13)%23,2);
+      inkBlock('#565755',492,27+i*7,8,2);
+    }
+    for(let j=0;j<563;j++)inkBlock(j%3?'#181a1745':'#bd9a7147',
+      (67*j+29)%504,(j*37+j*j*3)%108,1+j%7,1);
+    const panel=(x,y,z,w,h,l,t,r,b,tilt=0)=>{
+      const a=p.length/3,c=cos(tilt),s=sin(tilt);
+      for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]]){
+        const dx=(u-.5)*w,dy=(v-.5)*h;
+        p.push(x+c*dx-s*dy,y+c*dy+s*dx,z);
+        uv.push((l+(r-l)*u)/512,1-(336+b-(b-t)*v)/512);
+      }
+      idx.push(a,a+1,a+2,a,a+2,a+3);
+    };
+    panel(0,ground(0,-23)+3.79,-23+.071,3.105,.777,2,2,347,110);
+    for(const [inner,outer,z] of entranceWalls){
+      const dir=Math.sign(inner),x=(inner+outer)*.5,y=ground(0,z);
+      panel(x-.287*dir,y+1.75,z+.179,.312,.199,351,1,437,60);
+      panel(x+.295*dir,y+1.49,z+.161,.301,.471,443,4,509,107,.064*dir);
     }
     // Four frosted panes share the spare strip beneath the printed signs.
     // Backlights are baked; no new lights or blend layers for the crane bay.

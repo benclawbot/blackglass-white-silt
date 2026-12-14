@@ -102,6 +102,12 @@ export function createGraphicsControls({get, host, doc, mobile, budget, resize})
     displayStats();
     panel.hidden=false;
   }
+  // The restored renderer can own a new shadowMap and info object.
+  // Use the original scene exposure, not the already adjusted multiplier.
+  function reapply(){
+    edges=touchLens=false;
+    apply();displayStats();
+  }
   function beginFrame() {
     if (prefs.stats) renderer.info?.reset();
   }
@@ -145,5 +151,5 @@ export function createGraphicsControls({get, host, doc, mobile, budget, resize})
   function pressure(){
     if(renderer && (budget.pressured?.()===true)!==lastPressure)apply();
   }
-  return {start,refresh,beginFrame,endFrame,resetMeter,pressure,setEdges,setLens};
+  return {start,reapply,refresh,beginFrame,endFrame,resetMeter,pressure,setEdges,setLens};
 }

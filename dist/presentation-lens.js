@@ -258,5 +258,5 @@ export function createPresentationLens(T,renderer){
   function dispose(){
     disabled=true;reset();u.plate.value?.dispose();u.plate.value=null;mat.dispose();touchMat?.dispose();geo.dispose();
   }
-  return {resolve,reset,dispose};
+  return {resolve,reset,dispose,get available(){return !disabled}};
 }

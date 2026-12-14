@@ -3,6 +3,7 @@ import { buildWorld } from './world.js';
 import { createCast } from './cast.js';
 import { createMission } from './mission.js';
 import { createRouteLog, nextSector, stopsFor, routeClock } from './route-log.js';
+import { briefFor, stepBrief, posterSurface } from './briefing.js';
 import { CAMPAIGN_LEVELS } from './campaign-levels.js';
 import { buildCampaignWorld } from './campaign-world.js';
 import { createCampaignMission } from './campaign-mission.js';
@@ -19,6 +20,7 @@ import { createRenderBudget } from './render-budget.js';
 import { installMobileVisibility } from './mobile-visibility.js';
 import { createMobileEdges, createEdgeBudget } from './mobile-edges.js';
 import { createSceneLoad } from './scene-load.js';
+import { installGraphicsRecovery } from './graphics-recovery.js';
 import { createPresentationRig } from './presentation-rig.js';
 import { createPresentationLens, allowLens, allowMobileLens } from './presentation-lens.js';
 import { captureFov, captureStrength, createCapturePressure, createCaptureGpuMeter, updateMeter, captureClock } from './bodycam-pipeline.js';
@@ -32,6 +34,11 @@ const chapter=CAMPAIGN_LEVELS[chapterIndex]||null;
 const completedKey='blackglass:white-silt:completed:1';
 const audioKey='blackglass:white-silt:muted:1';
 const originalBrief=$('synopsis').textContent;
+const currentBrief=briefFor(CAMPAIGN_LEVELS,chapterIndex,originalBrief);
+text('captureId','WS / '+currentBrief.number);
+const titleStill=posterSurface($('titlePreview'),()=>document.createElement('img'));
+const menuStill=posterSurface($('switchStill'),()=>document.createElement('img'));
+let switching=false;
 const completed=new Set();
 const sectorOptions=[];
 const recordKey='blackglass:white-silt:times:1';
@@ -69,29 +76,58 @@ function previewChapter(){
  const entry=CAMPAIGN_LEVELS[selected];
  const different=selected!==chapterIndex;
  const held=!$('continueGame').hidden;
- const badge=entry?[(entry.modeTitle||'Recovery'),String(selected+1).padStart(2,'0')+' / '+CAMPAIGN_LEVELS.length,entry.title,completed.has(entry.id)&&'Cleared']:
+ const info=briefFor(CAMPAIGN_LEVELS,selected,originalBrief);
+ const badge=entry?[completed.has(entry.id)&&'Cleared']:
   [completed.size&&completed.size+' / '+CAMPAIGN_LEVELS.length+' sectors cleared'];
  const record=best[entry?.id||'field'];
  if(record)badge.push('Best '+routeClock(record));
  if(sessionOnly)badge.push('This session only');
- text('edition',(entry?'SECTOR '+String(selected+1).padStart(2,'0'):'FIELD RECORD')+' · V27');
+ text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V28');
+ const [firstLine,...rest]=different?info.name.toUpperCase().split(' '):['WHITE','SILT'];
+ text('headline',firstLine);text('headlineTail',rest.join(' '));
+ text('placeName',info.location);text('modeName',info.task);
+ $('siltTitle').classList.toggle('alternate',different);
+ $('titlePreview').hidden=!different;
+ titleStill(different?info.picture:'');
  const first=nextSector(CAMPAIGN_LEVELS,completed,-1);
  $('campaignReturn').hidden=!!(held||different||!first||first===chapter||!(completed.size||best.field)||$('start').disabled);
  if(!$('campaignReturn').hidden)text('campaignReturn','NEXT · '+first.title.toUpperCase());
  text('start',held?'RESTART':(record||completed.has(entry?.id))?'REPLAY':'BEGIN MISSION');
- if(!$('start').disabled)text('state',held?'CURRENT RUN PAUSED':different?'LOAD TO SWITCH LEVELS':'MISSION READY');
+ if(!$('start').disabled)text('state',different?(held?'PAUSED · '+currentBrief.name.toUpperCase():'PREVIEW · LOAD TO SWITCH LEVELS'):held?'CURRENT RUN PAUSED':'MISSION READY');
  if(different&&held)badge.push('Loading ends your current run.');
- text('synopsis',entry?entry.brief:originalBrief);
+ text('synopsis',info.description);
  text('chapterBadge',badge.filter(Boolean).join(' · '));
  $('chapterBadge').hidden=!$('chapterBadge').textContent;
  $('chapterGo').hidden=!different;
  $('start').hidden=different;
 }
+function showPanel(){
+ const settingsOpen=!$('optionsBody').hidden;
+ $('routeSheet').hidden=settingsOpen||switching;
+ $('switchSheet').hidden=settingsOpen||!switching;
+}
 function previewSwitch(){
- const selected=$('pauseSelect').value, different=selected!==(chapter?.id||'');
- $('switchLevel').classList.toggle('different',different);
- $('switchNotice').hidden=!different||mode==='win';
- text('switchNotice',different?'Loading another level ends this run.':'');
+ const selected=CAMPAIGN_LEVELS.findIndex(level=>level.id===$('pauseSelect').value);
+ switching=selected!==chapterIndex;
+ $('switchLevel').classList.toggle('different',switching);
+ $('switchNotice').hidden=!switching||mode==='win';
+ text('switchNotice',switching?'Loading ends the current run.':'');
+ showPanel();
+ if(!switching){menuStill('');return}
+ const info=briefFor(CAMPAIGN_LEVELS,selected,originalBrief);
+ text('switchTitle',info.number+' / '+info.name);
+ text('switchPlace','PREVIEW · '+info.location);
+ text('switchBrief',info.description);
+ menuStill(info.picture);
+}
+function cancelPreview(){
+ $('pauseSelect').value=chapter?.id||'';
+ previewSwitch();$('pauseSelect').focus?.({preventScroll:true});
+}
+function browse(delta){
+ const picker=$('chapterSelect');
+ picker.value=stepBrief(CAMPAIGN_LEVELS,picker.value,delta);
+ previewChapter();
 }
 function openChapter(id){
  if(!window.location?.href)return;
@@ -110,6 +146,9 @@ for(const picker of [$('chapterSelect'),$('pauseSelect')]){
  picker.value=chapter?.id||'';
 }
 markSectors();previewChapter();
+$('briefPrev').addEventListener('click',()=>browse(-1));
+$('briefNext').addEventListener('click',()=>browse(1));
+$('switchCancel').addEventListener('click',cancelPreview);
 $('chapterSelect').addEventListener('change',previewChapter);
 $('pauseSelect').addEventListener('change',previewSwitch);
 $('chapterGo').addEventListener('click',()=>openChapter($('chapterSelect').value));
@@ -204,7 +243,7 @@ function syncPresentation(save=false){
  $('captureHud').hidden=strength<=0||!recordHud;
  soundscape.setBodycam?.(strength);
  if(strength<=0)$('captureCrack').style.opacity='0';
- capturePressure.reset();
+ if(!bodycam||quiet)capturePressure.reset();else capturePressure.rebase();
  if(!bodycam)lens?.reset();
  captureGpu?.reset();
  if(save)remember(lensSetting,{on:bodycam,deadzone,strength:bodycamStrength,hud:recordHud,minimalHud:quietHud});
@@ -242,9 +281,8 @@ syncSound();
 function settings(open){
  // One shared panel, never two copies of the same control or a modal on top of play.
  $('titleBrief').hidden=$('runBrief').hidden=open;
- $('routeSheet').hidden=open;
  end.classList.toggle('configuring',open);
- $('optionsBody').hidden=!open;
+ $('optionsBody').hidden=!open;showPanel();
  $('optionsToggle').setAttribute('aria-expanded',String(open));
  text('optionsToggle',open?'‹ BACK':'SETTINGS');
  $('visuals').classList.toggle('expanded',open);
@@ -258,14 +296,20 @@ motionPref.addEventListener?.('change',event=>{
 syncPresentation();syncFocus();
 const renderBudget = createRenderBudget();
 let mobileEdges=null, edgeBudget=null;
-let staticSlate=null, slateExposure, lastTitleFrame=-Infinity;
-const graphics = createGraphicsControls({get:$,host:window,doc:document,mobile,budget:renderBudget,resize:zoomSize});
+let staticSlate=null, slateExposure, lastTitleFrame=-Infinity, resizePending=false;
+// Mobile browsers can emit several intermediate sizes in one rotation.
+// Commit only the final geometry and preset at the next animation frame.
+function queueResize(){resizePending=true}
+function qualityChanged(){staticSlate=null;capturePressure.reset();queueResize()}
+const graphics = createGraphicsControls({get:$,host:window,doc:document,mobile,budget:renderBudget,resize:qualityChanged});
 function zoomSize(){
- staticSlate=null;
  if(!renderer)return;
- edgeBudget?.reset();
  const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);
- renderBudget.resize(renderer,devicePixelRatio||1,w,h,mobile);
+ const pending=resizePending;resizePending=false;
+ if(!renderBudget.resize(renderer,devicePixelRatio||1,w,h,mobile))return;
+ staticSlate=null;
+ edgeBudget?.reset();
+ if(pending){renderBudget.reset();capturePressure.rebase();graphics.resetMeter();}
  camera.aspect=w/h;baseFov=w<h?66:60;camera.fov=baseFov;camera.updateProjectionMatrix();viewCam.aspect=w/h;viewCam.updateProjectionMatrix();
  graphics.refresh();
 }
@@ -550,7 +594,11 @@ function draw(dt,edges=false){
  const low=$('quality').value==='low';
  const capture=play&&strength>0;
  const pixels=renderer.domElement.width*renderer.domElement.height;
- const canUseLens=capture&&capturePressure.tier>0&&(mobile?allowMobileLens:allowLens)({mobile,quiet,low,
+ // A rejected copy leaves the optional shader permanently unavailable for
+ // this context. Ease back to Lite framing rather than holding an unwarped
+ // wide projection or probing a failed copy again on every frame.
+ const canUseLens=capture&&capturePressure.tier>0&&lens?.available!==false&&
+  typeof renderer.copyFramebufferToTexture==='function'&&(mobile?allowMobileLens:allowLens)({mobile,quiet,low,
   pressured:renderBudget.pressured(),width:renderer.domElement.width,height:renderer.domElement.height,strength});
  // Keep an adaptive lens downgrade from looking like a sudden zoom.
  const targetLens=canUseLens?1:0;
@@ -633,6 +681,11 @@ function update(ts){
  requestAnimationFrame(update);
  const elapsed=ts-(last||ts),dt=Math.min(.045,elapsed/1000);last=ts;
  if(!ready)return;
+ if(resizePending)zoomSize();
+ // An alternate sector preview is opaque; the current world cannot show.
+ if(mode==='title'&&!$('titlePreview').hidden&&!$('titleBrief').hidden){
+  staticSlate=null;return;
+ }
  // No need to compete with settings gestures for GPU time. Refresh often
  // enough to show optional scenery, and invalidate on size/exposure changes.
  if(mobile&&mode==='title'){
@@ -640,7 +693,7 @@ function update(ts){
   lastTitleFrame=ts;staticSlate='title';slateExposure=renderer.toneMappingExposure;
  }
  // Leave the last fully composed view behind a paused or completed run.
- if(mobile&&ready&&(mode==='pause'||mode==='fail'||mode==='win')){
+ if(mode==='pause'||(mobile&&(mode==='fail'||mode==='win'))){
   if(staticSlate===mode&&slateExposure===renderer.toneMappingExposure)return;
   staticSlate=mode;slateExposure=renderer.toneMappingExposure;
  }else if(mode!=='title')staticSlate=null;
@@ -700,6 +753,14 @@ document.addEventListener('keydown',e=>{
  if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey)return;
  if(e.code==='Escape'&&!$('optionsBody').hidden){
   e.preventDefault();settings(false);$('optionsToggle').focus?.();return;
+ }
+ if(e.code==='Escape'&&e.target?.tagName!=='SELECT'){
+  if((mode==='pause'||mode==='fail'||mode==='win')&&switching){
+   e.preventDefault();cancelPreview();return;
+  }
+  if(mode==='title'&&!$('titlePreview').hidden){
+   e.preventDefault();$('chapterSelect').value=chapter?.id||'';previewChapter();return;
+  }
  }
  if(mode==='pause'&&e.code==='KeyP'&&!e.repeat&&$('optionsBody').hidden&&e.target?.tagName!=='SELECT'){
   e.preventDefault();resume(e);return;
@@ -788,10 +849,10 @@ window.addEventListener('pageshow',event=>{
  else if(mode==='pause')previewSwitch();
  else if(mode==='win')refreshEnding();
 });
-window.addEventListener('resize',zoomSize);
+window.addEventListener('resize',queueResize);
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)interrupt();
- staticSlate=null;renderBudget.reset();capturePressure.reset();edgeBudget?.reset();
+ staticSlate=null;renderBudget.reset();capturePressure.rebase();edgeBudget?.reset();
 });
 $('start').addEventListener('click',event=>{
  const selected=$('chapterSelect').value;
@@ -842,10 +903,42 @@ $('retry').addEventListener('click',event=>mode==='pause'?resume(event):begin(mo
 const startup=createSceneLoad(T,$,requestAnimationFrame);
 try{
  renderer=new T.WebGLRenderer({antialias:!mobile,alpha:false,powerPreference:'high-performance'});
- renderer.domElement.addEventListener('webglcontextlost',event=>{
-  event.preventDefault();ready=false;$('start').disabled=true;settings(false);$('visuals').hidden=true;slate('title');
+ function graphicsUnavailable(){
+  ready=false;$('start').disabled=true;settings(false);$('visuals').hidden=true;
+  renderer.domElement.hidden=true;slate('title');
   $('continueGame').hidden=true;$('chapterSelect').value=chapter?.id||'';previewChapter();
   startup.fail('Graphics paused. Reload this page to restart.');
+ }
+ installGraphicsRecovery(renderer.domElement,requestAnimationFrame,{
+  lost(){
+   const before=ready?mode:null;
+   graphicsUnavailable();
+   return before;
+  },
+  restored(before,ts){
+   const gl=renderer.getContext?.();
+   if(gl?.isContextLost?.())throw Error('Graphics context is still unavailable');
+   lens?.dispose();lens=null;lensBlend=null;
+   captureGpu?.reset();
+   captureGpu=mobile||quiet?null:createCaptureGpuMeter(gl,capturePressure.overhead);
+   mobileEdges?.resolve(false);
+   edgeBudget=mobile?createEdgeBudget(gl):null;
+   mobileEdges=edgeBudget?createMobileEdges(T,renderer):null;
+   if(!mobileEdges)edgeBudget=null;
+   water.invalidate?.();
+   renderBudget.invalidate?.();
+   capturePressure.reset();zoomSize();graphics.reapply?.();graphics.resetMeter();
+   scene.traverse(light=>{if(light.isLight&&light.castShadow&&light.shadow)light.shadow.needsUpdate=true;});
+   if(renderer.shadowMap?.enabled)renderer.shadowMap.needsUpdate=true;
+   if(before==='play'||before==='pause')slate('pause');
+   graphics.beginFrame();draw(0);
+   if(gl?.isContextLost?.())throw Error('Graphics context was interrupted during recovery');
+   last=ts;staticSlate=null;ready=true;renderer.domElement.hidden=false;
+   $('visuals').hidden=false;$('start').disabled=false;$('loadRetry').hidden=true;
+   text('state','MISSION READY');
+   if(mode==='pause')text('endSummary',(chapter?.title||'Original Field Record')+' · Graphics recovered');
+  },
+  failed(){graphicsUnavailable()}
  });
  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
  renderer.shadowMap.enabled=!mobile;renderer.shadowMap.type=T.PCFSoftShadowMap;

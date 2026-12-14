@@ -16,7 +16,9 @@ export function captureFov(base,aspect,strength,focus,sprint,fallback=false){
 
 export function createCapturePressure(mobile=false){
   let tier=2,sum=0,count=0,bad=0,good=0,expensive=0;
-  function reset(){tier=2;sum=count=bad=good=expensive=0;}
+  // Interrupted frames are not samples, nor evidence of recovered headroom.
+  function rebase(){sum=count=bad=good=expensive=0;}
+  function reset(){tier=2;rebase();}
   function sample(ms){
     if(!Number.isFinite(ms)||ms<2)return tier;
     if(ms>160&&!mobile)return tier;
@@ -43,7 +45,7 @@ export function createCapturePressure(mobile=false){
       tier=Math.max(0,tier-1);expensive=good=0;
     }
   }
-  return {sample,overhead,reset,get tier(){return tier}};
+  return {sample,overhead,reset,rebase,get tier(){return tier}};
 }
 
 // Exposure follows the stage and its practicals rather than forcing a

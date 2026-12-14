@@ -1,7 +1,7 @@
 // Limited-resolution planar reflection for one shallow flooded wheel rut.
 // Keep it independent from collision and all mission state.
 export function installWater(T,scene,renderer,world){
- const no={update(){}};
+ const no={update(){},invalidate(){}};
  if(!renderer.setRenderTarget || !renderer.getRenderTarget)return no;
  const x=-1.55,z=1.05,sx=.48,sz=.76;
  let lo=Infinity,hi=-Infinity;
@@ -65,8 +65,37 @@ export function installWater(T,scene,renderer,world){
    #include <colorspace_fragment>
  }`});
  const mesh=new T.Mesh(new T.PlaneGeometry(sx*2,sz*2),mat);mesh.rotation.x=-Math.PI/2;mesh.position.copy(pos);mesh.renderOrder=3;scene.add(mesh);
+ // Only texels under this planar patch can ever be sampled. Bound all
+ // four projected corners, not just the centre. Three pixels on each side
+ // cover the wave offset, the two blur taps and the bilinear footprint.
+ // Crossing the projection pole has no finite bound: use the whole target.
+ const corner=new T.Vector4(),sampleUV=new T.Matrix4();
+ function cropReflection(){
+  let x0=1,y0=1,x1=0,y1=0;
+  for(let i=0;i<4;i++){
+   corner.set(x+(i&1?sx:-sx),y,z+(i&2?sz:-sz),1).applyMatrix4(sampleUV);
+   if(!(corner.w>.001))return false;
+   const u=corner.x/corner.w,v=corner.y/corner.w;
+   x0=Math.min(x0,u);x1=Math.max(x1,u);y0=Math.min(y0,v);y1=Math.max(y1,v);
+  }
+  const w=t.width,h=t.height;
+  const l=Math.max(0,Math.floor(w*x0)-3),b=Math.max(0,Math.floor(h*y0)-3);
+  const r=Math.min(w,Math.ceil(w*x1)+3),a=Math.min(h,Math.ceil(h*y1)+3);
+  if(!(r>l&&a>b))return false;
+  t.scissor.set(l,b,r-l,a-b);
+  return true;
+ }
+ // This tag applies only to this one target and its own reflected camera.
+ // It never opts arbitrary offscreen, gameplay or shadow views into culling.
+ mirror.userData.siltReflection=t;
  let last=-100, time=-1, failed=false, captured=false, mix=0;
- return {update(camera,now,quiet,mobile=false,pressured=false){
+ let lastFocalX=0,lastFocalY=0;
+ function invalidate(){
+  last=-100;time=-1;failed=captured=false;mix=0;lastFocalX=lastFocalY=0;
+  mat.uniforms.mirrorReady.value=0;
+  lastPos.set(Infinity,Infinity,Infinity);lastDir.set(0,0,0);
+ }
+ return {invalidate,update(camera,now,quiet,mobile=false,pressured=false){
   mat.uniforms.clock.value=quiet?0:now;
   const fade=quiet?1:Math.max(0,Math.min(.05,time<0?1/60:now-time))*9.6;time=now;
   if(pressured||failed){
@@ -88,15 +117,16 @@ export function installWater(T,scene,renderer,world){
   camera.getWorldDirection(cameraDir);
   const visibleFor=quiet?Infinity:mobile?.88:.56;
   if(now-last<(mobile?.145:.06)&&last>=0)return;
-  if(now-last<visibleFor&&camera.position.distanceToSquared(lastPos)<.0009&&cameraDir.dot(lastDir)>.9992)return;
-  last=now;lastPos.copy(camera.position);lastDir.copy(cameraDir);
+  const focal=camera.projectionMatrix.elements;
+  const sameLens=Math.abs(focal[0]-lastFocalX)<.04&&Math.abs(focal[5]-lastFocalY)<.04;
+  if(sameLens&&now-last<visibleFor&&camera.position.distanceToSquared(lastPos)<.0009&&cameraDir.dot(lastDir)>.9992)return;
   rotation.extractRotation(camera.matrixWorld);cameraUp.copy(camera.up).applyMatrix4(rotation).reflect(normal);
   refpos.copy(camera.position);refpos.y=2*y-refpos.y;
   target.copy(cameraDir).reflect(normal).add(refpos);
   mirror.position.copy(refpos);mirror.up.copy(cameraUp);mirror.lookAt(target);
   mirror.near=camera.near;mirror.far=camera.far;mirror.projectionMatrix.copy(camera.projectionMatrix);mirror.updateMatrixWorld();
-  UV.set(.5,0,0,.5,0,.5,0,.5,0,0,.5,.5,0,0,0,1);
-  UV.multiply(mirror.projectionMatrix).multiply(mirror.matrixWorldInverse);
+  sampleUV.set(.5,0,0,.5,0,.5,0,.5,0,0,.5,.5,0,0,0,1);
+  sampleUV.multiply(mirror.projectionMatrix).multiply(mirror.matrixWorldInverse);
   plane.setFromNormalAndCoplanarPoint(normal,pos).applyMatrix4(mirror.matrixWorldInverse);
   cv.set(plane.normal.x,plane.normal.y,plane.normal.z,plane.constant);
   const p=mirror.projectionMatrix.elements;
@@ -106,9 +136,13 @@ export function installWater(T,scene,renderer,world){
   p[2]=cv.x;p[6]=cv.y;p[10]=cv.z+1-.005;p[14]=cv.w;
   mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
   const previous=renderer.getRenderTarget(), auto=renderer.autoClear;
+  t.scissorTest=mobile&&cropReflection();
   mesh.visible=false;
   try{
     renderer.setRenderTarget(t);renderer.autoClear=true;renderer.render(scene,mirror);
+    UV.copy(sampleUV);
+    last=now;lastPos.copy(camera.position);lastDir.copy(cameraDir);
+    lastFocalX=focal[0];lastFocalY=focal[5];
     if(!captured){captured=true;mix=1;}
     mat.uniforms.mirrorReady.value=mix;
   }catch{

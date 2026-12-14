@@ -81,3 +81,13 @@ test('rotation and quality changes resize the drawing buffer only once, never fo
   assert.equal(b.resize(basic,1,844,390,true),true);
   assert.deepEqual(next,[.7,844,390,false]);
 });
+
+test('restored drawing buffers rebuild at the same dimensions without losing the selected quality',()=>{
+  const b=createRenderBudget(),changes=[],renderer={setDrawingBufferSize(...args){changes.push(args)}};
+  b.setPreset('medium');
+  const draw=()=>b.resize(renderer,3,844,390,true);
+  assert.equal(draw(),true);assert.equal(draw(),false);
+  b.invalidate();
+  assert.equal(draw(),true);assert.equal(draw(),false);
+  assert.deepEqual(changes,[[844,390,1.2],[844,390,1.2]]);
+});

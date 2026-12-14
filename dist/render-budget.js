@@ -80,6 +80,10 @@ export function createRenderBudget(){
   // orientation. Allocate the new surface only once, and not at all when
   // the adaptive step is already clamped by the device or total pixel cap.
   let surface, cssWidth, cssHeight, pixelRatio;
+  function invalidate(){
+    surface=cssWidth=cssHeight=pixelRatio=undefined;
+    reset();
+  }
   function resize(renderer,dpr,width,height,touch){
     const next=ratio(dpr,width,height,touch);
     if(surface===renderer&&cssWidth===width&&cssHeight===height&&pixelRatio===next)return false;
@@ -91,5 +95,5 @@ export function createRenderBudget(){
     surface=renderer;cssWidth=width;cssHeight=height;pixelRatio=next;
     return true;
   }
-  return {sample,reset,ratio,resize,setPreset,edgeEligible:()=>preset!=='low'&&(preset!=='auto'||level===RATIOS.length-1),pressured:()=>preset==="auto"&&level<=2};
+  return {sample,reset,ratio,resize,invalidate,setPreset,edgeEligible:()=>preset!=='low'&&(preset!=='auto'||level===RATIOS.length-1),pressured:()=>preset==="auto"&&level<=2};
 }

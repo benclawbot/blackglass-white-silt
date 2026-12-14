@@ -653,3 +653,100 @@ test('local bests are validated and never point NEXT to a completed sector, incl
  assert.equal(a.$('campaignReturn').hidden,true);
  assert.equal(values.size,2);
 });
+
+// V28 rendering: one browser turn may include many intermediate viewport
+// sizes plus a new quality preset. Render only the requested final surface.
+test('a paused rotation burst coalesces with the preset, preserves both cameras and leaves the run frozen',()=>{
+ for(const touch of [true,false]){
+  const a=run({touch,chapter:'relay'});a.start();a.click('menu');a.step();
+  const {renderer,mission}=a.get(),held=renderer.renders,clock=mission.state.elapsed;
+  const changes=[];
+  renderer.setDrawingBufferSize=(w,h,ratio)=>changes.push([w,h,ratio]);
+  for(const [w,h] of [[395,844],[420,800],[844,427],[844,390]])a.rotate(w,h);
+  a.$('quality').value='medium';a.$('quality').emit('change');
+  a.rotate(833,390);a.rotate(844,390);
+  assert.deepEqual(changes,[]);
+  a.step(5);
+  assert.deepEqual(changes,[[844,390,touch?1.2:1.3]]);
+  assert.equal(renderer.renders,held+1);
+  assert.equal(a.get().camera.aspect,844/390);assert.equal(a.get().viewCam.aspect,844/390);
+  a.rotate(844,390);a.step(30);
+  assert.equal(renderer.renders,held+1);
+  assert.equal(mission.state.elapsed,clock);
+  a.click('retry');a.step(2);assert.equal(a.get().mode,'play');
+  assert(mission.state.elapsed>clock);
+ }
+});
+
+test('browsing a different sector parks the unseen renderer and returns to a live title',()=>{
+ const a=run({touch:true,chapter:'relay'});a.step(3);
+ const {renderer}=a.get(),held=renderer.renders;
+ a.$('chapterSelect').value='archive';a.$('chapterSelect').emit('change');a.step(45);
+ assert.equal(renderer.renders,held);
+ a.$('chapterSelect').value='relay';a.$('chapterSelect').emit('change');a.step();
+ assert.equal(renderer.renders,held+1);
+});
+
+test('failed phone capture reverts to the same framing as unavailable capture with no repeat copy attempts',()=>{
+ const play=fail=>{
+  const a=run({touch:true,chapter:'archive'}),{renderer,camera}=a.get();
+  let attempts=0;
+  if(fail){
+   renderer.getDrawingBufferSize=v=>v.set(390,844);
+   renderer.copyFramebufferToTexture=()=>{attempts++;throw Error('capture not supported')};
+   renderer.domElement.width=390;renderer.domElement.height=844;
+  }
+  a.click('optionsToggle');a.click('bodycam');a.click('optionsToggle');a.start();
+  const first=camera.fov;
+  a.step(54);
+  assert.equal(attempts,fail?1:0);
+  return {first,settled:camera.fov};
+ };
+ const failed=play(true),lite=play(false);
+ assert(failed.first>lite.first);
+ assert(Math.abs(failed.settled-lite.settled)<.03);
+});
+
+// V28 · mission selection, capture labels and recovery.
+test('level preview uses the selected brief, while REC always refers to the loaded scene',()=>{
+ const a=run({chapter:'archive'});a.step(3);
+ assert.equal(a.$('captureId').textContent,'WS / 08');
+ a.click('briefNext');assert.equal(a.$('chapterSelect').value,'lift');
+ assert.equal(a.$('headline').textContent,'CAGE');
+ assert.match(a.$('synopsis').textContent,/winch/);
+ assert.equal(a.$('start').hidden,true);assert.equal(a.$('titlePreview').hidden,false);
+ assert.equal(a.$('captureId').textContent,'WS / 08');
+ a.key('Escape');assert.equal(a.$('chapterSelect').value,'archive');
+ assert.equal(a.$('start').hidden,false);assert.equal(a.$('titlePreview').hidden,true);
+ const b=run({chapter:'unknown'});b.step(2);
+ assert.equal(b.$('captureId').textContent,'WS / FR');
+ b.click('briefPrev');assert.equal(b.$('chapterSelect').value,'beacon');
+ assert.equal(b.$('captureId').textContent,'WS / FR');
+ b.click('briefNext');assert.equal(b.$('chapterSelect').value,'');
+});
+test('previewing another sector in pause never mutates the Field Log or the current run',()=>{
+ const a=run({chapter:'relay',width:568,height:320});a.start();a.wait(.5);a.click('menu');
+ const current=a.get().mission,originalHint=a.$('routeHint').textContent;
+ a.$('pauseSelect').value='pumps';a.$('pauseSelect').emit('change');
+ assert.equal(a.$('routeSheet').hidden,true);assert.equal(a.$('switchSheet').hidden,false);
+ assert.equal(a.$('switchTitle').textContent,'02 / Flood Mark');
+ assert.match(a.$('switchBrief').textContent,/flood rings/);
+ a.click('optionsToggle');assert(a.$('switchSheet').hidden&&a.$('routeSheet').hidden);
+ a.click('optionsToggle');assert.equal(a.$('switchSheet').hidden,false);
+ a.click('switchCancel');assert.equal(a.$('pauseSelect').value,'relay');
+ assert.equal(a.$('routeSheet').hidden,false);assert.equal(a.$('switchSheet').hidden,true);
+ assert.equal(a.$('routeHint').textContent,originalHint);
+ a.click('retry');assert.equal(a.get().mode,'play');assert.equal(a.get().mission,current);
+});
+test('a recovered run resumes only by choice, at the same position and in the same sector',()=>{
+ const a=run({chapter:'relay'});a.start();a.key('KeyW');a.step(8);a.key('KeyW',false);
+ const {renderer,mission,player}=a.get(),{x,z}=player;
+ renderer.domElement.emit('webglcontextlost');
+ assert.equal(a.$('loadRetry').hidden,false);assert.equal(a.$('hud').hidden,true);
+ renderer.domElement.emit('webglcontextrestored');a.step();
+ assert.equal(a.$('loadRetry').hidden,true);assert.equal(a.get().mode,'pause');
+ assert.match(a.$('endSummary').textContent,/Dead Air · Graphics recovered/);
+ assert.equal(a.$('pauseSelect').value,'relay');
+ a.click('retry');assert.equal(a.get().mode,'play');assert.equal(a.get().mission,mission);
+ assert.equal(a.get().player.x,x);assert.equal(a.get().player.z,z);
+});

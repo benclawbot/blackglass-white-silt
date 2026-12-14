@@ -123,3 +123,17 @@ test('display adds the edge pass marker only when a resolve really rendered',()=
  api.endFrame(1000);
  assert.doesNotMatch(get('frameStats').textContent,/· AA$/);
 });
+
+test('context restore rebinds quality and statistics without applying brightness twice',()=>{
+  const store={getItem:()=>JSON.stringify({preset:'high',exposure:1.2,stats:true})};
+  const {get,renderer,api}=rig(store,{setQuality:cfg=>({shadowSize:cfg.shadowSize})});
+  const saved=renderer.toneMappingExposure;
+  api.setEdges(true);api.setLens(true);
+  renderer.shadowMap={enabled:false};renderer.info={autoReset:true};
+  api.reapply();api.reapply();
+  assert.equal(renderer.shadowMap.enabled,true);assert.equal(renderer.info.autoReset,false);
+  assert.equal(renderer.toneMappingExposure,saved);assert.equal(saved,1.05*1.2);
+  assert.doesNotMatch(get('renderStatus').textContent,/Edge smoothing/);
+  api.endFrame(0);api.endFrame(500);
+  assert.doesNotMatch(get('frameStats').textContent,/LENS|AA/);
+});
