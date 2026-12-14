@@ -402,3 +402,20 @@ sector layouts, routes and mission rules are unchanged.
 - Mobile rendering can omit room detail that is fully behind a solid
   wall. The verification compares submitted geometry and fixed software
   frames; it does not establish FPS on physical Android hardware.
+
+## V30: Distinct horizons and a clearer return
+
+[Build brief](docs/V30-BUILD-BRIEF.md). White Silt remains a solo game.
+Layouts, timing, and mission rules are unchanged.
+
+- The coast, wind farm, reservoir and furnace yard now have distinct
+  skyline layers. The baked scenery uses the same sky pass.
+- The campaign directory shows cleared sectors and previews unfinished ones
+  without discarding a paused run. Field Record keeps the latest relevant
+  radio line in its pause log.
+- Crew gaze and stance transitions are smoother, and campaign audio gives
+  important cues room in the mix.
+- If desktop Bodycam cannot run its full lens pass, it eases to the lighter
+  framing. Reduced-motion and Field Cam behavior are unchanged.
+- Hidden views avoid unnecessary rendering. Browser and render checks use
+  software; this is not a physical Android FPS measurement.

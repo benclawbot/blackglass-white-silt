@@ -205,3 +205,93 @@ test('long location cues retain their world position across a turn, recede and s
     sound.dispose();
   }
 });
+
+test('every station keeps its local receipt without stacking a radio burst on top',()=>{
+  for(const {id} of CAMPAIGN_LEVELS){
+    const {sound,s,tick,cues}=fixture(id);
+    const p={x:0,z:6,heading:0};
+    sound.setBodycam(1);
+    s.station={x:1.1,z:6};s.caption='Brief';tick(p);
+    assert.equal(cues(.146).length,1);
+    for(let n=0;n<16;n++)tick(p);
+    const prior=cues().length;
+    s.caption='Done';s.cleared++;tick(p);
+    assert.equal(cues().length,prior+1,id);
+    assert.notEqual(cues().at(-1).buffer.duration,.146);
+    for(let n=0;n<5;n++)tick(p);
+    assert.equal(cues(.146).length,1);
+    sound.dispose();
+  }
+});
+
+test('a timed cue beats an ambient accent on the same frame; only the accent may wait',()=>{
+  const {sound,tick,s,cues,beds}=fixture('turbine');
+  const p={x:0,z:6,heading:0};
+  s.action='pulse';s.windowOpen=false;
+  for(let i=0;i<13;i++)tick(p,.25);
+  assert.equal(cues().length,0);
+  s.windowOpen=true;tick(p);
+  assert.equal(cues().length,1);assert.equal(cues()[0].buffer.duration,.212);
+  tick(p,.22);assert.equal(cues().length,1);
+  tick(p,.12);assert.equal(cues().length,2);
+  assert.notEqual(cues()[1].buffer.duration,.212);
+  assert.equal(beds().length,3);
+  sound.dispose();
+});
+
+test('a pump remains where it was heard while the HUD changes rooms, then hands off below the dip',()=>{
+  const grid=sectorGrid(CAMPAIGN_LEVELS.find(level=>level.id==='pumps'));
+  const one=grid.locate('1'),two=grid.locate('2');
+  const open=(x,z)=>grid.walkable(...grid.cell(x,z));
+  for(const mic of [0,1]){
+    const {sound,s,beds,tick,ctx}=fixture('pumps',{open});
+    const p={x:one.x-1.15,z:one.z,heading:0};
+    sound.setBodycam(mic);
+    s.station={...one};tick(p);
+    const motor=()=>beds()[2],side=()=>motor().out.out.out.pan.value;
+    const first=side();assert(first>.45);
+    Object.assign(s.station,two);s.cleared++;
+    for(let i=0;i<9;i++){tick(p);assert.equal(side(),first)}
+    sound.stop('pause');ctx.currentTime+=180;sound.start();tick(p);
+    assert.equal(side(),first);
+    p.heading=Math.PI;tick(p);assert(Math.abs(side()+first)<1e-6);
+    p.heading=0;p.x=one.x-6.75;tick(p);assert(side()>0);
+    const calls=[];
+    for(const param of [motor().out.out.gain,motor().out.out.out.pan]){
+      param.setTargetAtTime=function(v,t,k){this.value=v;calls.push({v,t,k})};
+    }
+    p.x=one.x-6.9;tick(p);
+    const [dip,rise,turn]=calls;
+    assert.equal(dip.v,0);assert(rise.v>0);assert(turn.v<0);
+    assert(dip.t+2*dip.k<turn.t&&turn.t+3*turn.k<rise.t);
+    assert(rise.t<dip.t+.082);
+    const after=motor();
+    p.x=one.x-6.75;tick(p);
+    assert(side()<0);assert.equal(motor(),after);
+    assert.equal(calls.filter(c=>c.v===0).length,1);
+    assert.equal(beds().length,3);
+    sound.dispose();
+  }
+});
+
+test('long shifts still receive on-time local signals and retain all three loop cursors',()=>{
+  const {tick,s,sound,cues,beds,ctx}=fixture('kilns');
+  s.action='heat';s.progress=0;
+  const p={x:0,z:6,heading:0};
+  for(let i=0;i<7200;i++){
+    if(i%1200===0)sound.setBodycam((i/1200)%2);
+    tick(p,.25);
+  }
+  const before=cues(.212).length,initial=beds();
+  s.progress=.5;tick(p);
+  assert.equal(cues(.212).length,before+1);
+  assert.equal(cues(.212).at(-1).time,ctx.currentTime);
+  assert.deepEqual(beds(),initial);
+  sound.stop('pause');ctx.currentTime+=60;sound.start();tick(p);
+  assert.equal(cues(.212).length,before+1);
+  for(const [i,src] of beds().entries()){
+    assert.equal(src.buffer,initial[i].buffer);
+    assert(src.offset>=src.loopStart&&src.offset<src.buffer.duration);
+  }
+  sound.dispose();
+});

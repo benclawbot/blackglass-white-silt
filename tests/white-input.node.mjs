@@ -847,3 +847,112 @@ test('mobile lens never probes AA concurrently and returning to Field Cam re-ear
  a.step(120);assert.ok(queries>0);assert.equal(aa,0);
  a.step(120);assert.ok(aa>0);assert.equal(pending,false);
 });
+
+test('failed desktop capture eases to Lite framing, including after a later resize',()=>{
+ const play=fail=>{
+  const a=run({touch:false,chapter:'archive',width:760,height:820}),{renderer,camera}=a.get();
+  let attempts=0;
+  if(fail){
+   renderer.getDrawingBufferSize=v=>v.set(renderer.domElement.width,renderer.domElement.height);
+   renderer.copyFramebufferToTexture=()=>{attempts++;throw Error('capture not supported')};
+   renderer.domElement.width=760;renderer.domElement.height=820;
+  }
+  a.click('optionsToggle');a.click('bodycam');a.click('optionsToggle');a.start();
+  const first=camera.fov;
+  a.step();
+  const second=camera.fov;
+  a.step(56);const settled=camera.fov;
+  a.rotate(1160,660);a.step(25);
+  assert.equal(attempts,fail?1:0);
+  return {first,second,settled,rotated:camera.fov};
+ };
+ const failed=play(true),lite=play(false);
+ assert(failed.first>lite.first+.3);
+ assert(failed.second<failed.first&&failed.second>lite.first+.3);
+ assert(Math.abs(failed.settled-lite.settled)<.03);
+ assert(Math.abs(failed.rotated-lite.rotated)<.03);
+});
+
+// V30 · WebViews can still deliver callbacks after a task switch.
+test('background and covered preview defer drawing and rotation until a visible frame',()=>{
+ for(const touch of [true,false]){
+  const a=run({touch,chapter:'relay'});
+  a.step(3);
+  const {renderer}=a.get(),held=renderer.renders,changes=[];
+  renderer.setDrawingBufferSize=(w,h)=>changes.push([w,h]);
+  a.document.hidden=true;a.document.emit('visibilitychange');
+  for(const [w,h] of [[500,800],[660,440],[844,390]]){
+   a.rotate(w,h);a.step(20);
+  }
+  assert.deepEqual(changes,[]);assert.equal(renderer.renders,held);
+  a.document.hidden=false;a.document.emit('visibilitychange');a.step();
+  assert.deepEqual(changes,[[844,390]]);assert.equal(renderer.renders,held+1);
+  a.click('briefNext');a.rotate(770,515);a.step(20);a.rotate(390,844);a.step(20);
+  assert.deepEqual(changes,[[844,390]]);assert.equal(renderer.renders,held+1);
+  a.key('Escape');a.step();
+  assert.deepEqual(changes,[[844,390],[390,844]]);assert.equal(renderer.renders,held+2);
+  a.start();
+  const stamp=a.get().mission.state.elapsed,draws=renderer.renders;
+  a.document.hidden=true;a.document.emit('visibilitychange');a.step(40);
+  assert.equal(a.get().mode,'pause');assert.equal(renderer.renders,draws);
+  a.document.hidden=false;a.document.emit('visibilitychange');a.step(3);
+  assert.equal(renderer.renders,draws+1);assert.equal(a.get().mission.state.elapsed,stamp);
+ }
+});
+
+test('a sector index previews only unfinished files, never navigates and preserves a parked run across a record change',()=>{
+ const key='blackglass:white-silt:completed:1';
+ let done=['relay','pumps','glass'];
+ const a=run({chapter:'relay',storage:{getItem:k=>k===key?JSON.stringify(done):null}});
+ const {$,click,key:press,get}=a;
+ a.start();press('KeyW');a.step(6);press('KeyW',false);
+ const {mission,player}=get(),{x,z}=player;
+ a.window.location.assign=()=>assert.fail('a preview or resume must never navigate');
+ click('menu');click('campaignMenu');
+ assert.equal($('sectorCount').textContent,'3 / 10 CLEAR');
+ assert.equal($('sectorTicks').children.length,10);
+ assert($('sectorTicks').children[0].classes.has('clear'));
+ click('previewOpen');
+ assert.equal($('chapterSelect').value,'kilns');
+ assert($('sectorTicks').children[2].classes.has('selected'));
+ assert.equal($('continueGame').textContent,'RESUME 01');
+ assert.equal($('chapterGo').textContent,'LOAD 03');
+ assert.equal($('returnBrief').hidden,true);
+ assert.match($('previewOpen')['aria-label'],/05:/);
+ done.push('freight');a.window.emit('storage',{key});
+ assert.equal($('chapterSelect').value,'kilns');
+ assert.equal($('sectorCount').textContent,'4 / 10 CLEAR');
+ assert.match($('previewOpen')['aria-label'],/06:/);
+ click('previewOpen');assert.equal($('chapterSelect').value,'turbine');
+ click('continueGame');
+ assert.equal(get().mode,'play');assert.equal(get().mission,mission);
+ assert.deepEqual([player.x,player.z],[x,z]);
+});
+
+test('the title can dismiss a preview by touch or Escape, including when no further unfinished sector exists',()=>{
+ const a=run({chapter:'relay',storage:{getItem:k=>k.endsWith('completed:1')?
+  '["relay","kilns","glass","freight","turbine","reservoir","archive","lift","beacon"]':null}});
+ a.step(3);
+ for(const byTouch of [true,false]){
+  a.click('previewOpen');
+  assert.equal(a.$('chapterSelect').value,'pumps');
+  assert.equal(a.$('previewOpen').disabled,true);
+  assert.equal(a.$('openLabel').textContent,'LAST OPEN');
+  assert.equal(a.$('returnBrief').hidden,false);
+  if(byTouch)a.click('returnBrief');else a.key('Escape');
+  assert.equal(a.$('chapterSelect').value,'relay');
+  assert.equal(a.$('start').hidden,false);
+  assert.equal(a.$('returnBrief').hidden,true);
+ }
+});
+
+test('Field Log retains the last expired call in this section without replaying it or carrying it into a new section',()=>{
+ const a=run();a.start();
+ const state=a.get().mission.state;
+ const opening=state.caption;assert(opening);
+ a.wait(4.3);assert.equal(a.$('radio').textContent,'');
+ a.click('menu');assert.equal(a.$('routeHint').textContent,'Last radio · '+opening);
+ assert.equal(a.$('radio').textContent,'');
+ a.click('retry');state.phase=1;state.caption='';
+ a.click('menu');assert.doesNotMatch(a.$('routeHint').textContent,/Last radio/);
+});

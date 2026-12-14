@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {cycleDialog,retryCopy} from '../dist/menu-flow.js';
+import {nextSector} from '../dist/route-log.js';
+import {cycleDialog,directoryState,retryCopy} from '../dist/menu-flow.js';
 
 test('retry only names actual Field Record anchors, never an activity number',()=>{
  assert.equal(retryCopy(false,{checkpoint:0}).action,'RETRY MISSION');
@@ -28,4 +29,20 @@ test('dialog Tab cycles at visible ends only, allowing native navigation between
  assert.equal(tab(undefined),first);assert(prevented);
  const empty={querySelectorAll:()=>[]};
  cycleDialog({code:'Tab',preventDefault(){assert.fail('empty dialog must not trap focus')}},empty,null);
+});
+
+test('the file index skips completed sectors and wraps, without suggesting the only open selection to itself',()=>{
+ const levels=['One','Two','Three','Four'].map((title,id)=>({title,id}));
+ const completed=new Set([1,2,'invalid']);
+ const index=selected=>directoryState(levels,completed,selected,nextSector(levels,completed,selected));
+ assert.equal(index(-1).target,levels[0]);
+ assert.match(index(0).description,/2 of 4 sectors complete. Preview unfinished sector 04: Four/);
+ assert.equal(index(3).target,levels[0]);
+ completed.add(0);
+ assert.equal(index(3).target,null);
+ assert.equal(index(3).label,'LAST OPEN');
+ assert.equal(index(2).target,levels[3]);
+ completed.add(3);
+ assert.equal(index(1).target,null);
+ assert.equal(index(-1).label,'ALL CLEAR');
 });

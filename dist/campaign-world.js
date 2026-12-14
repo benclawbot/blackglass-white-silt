@@ -1,6 +1,7 @@
 // WHITE SILT • The outer works. Layout coordinates are shared with navigation;
 // no centerline bounds, invisible dividers or random obstacles in the streets.
 // Original geometry and signage. Bundled surface resources: assets/terrain/CREDITS.md.
+import { bakeDistrictRim, hasDistrictRim } from './sky-relief.js';
 import { stationArt } from './station-art.js';
 import { sectorFittings } from './fieldcraft.js';
 import { worksAtlas } from './works-patina.js';
@@ -490,11 +491,10 @@ function weathered(T,maps,metal){
 // A small baked angular profile supplies a different distant horizon to
 // each outdoor district: two ridgelines and one layer of distant landmarks.
 function horizonProfile(T,theme){
+  if(hasDistrictRim(theme))return bakeDistrictRim(T,theme);
   const profile=new Uint8Array(512*4),tau=Math.PI*2;
   const shapes={
-    kilns:[.105,.044,.058,10],glass:[.093,.032,.10,7],
-    freight:[.072,.027,.065,11],turbine:[.115,.043,.084,7],
-    reservoir:[.157,.052,.10,12],beacon:[.097,.036,.081,9]
+    glass:[.093,.032,.10,7],freight:[.072,.027,.065,11]
   };
   const [alt,relief,features,bays]=shapes[theme];
   for(let i=0;i<512;i++){
@@ -513,16 +513,6 @@ function horizonProfile(T,theme){
       case 'freight':
         landmark=f>.63&&f<.71?features*1.11*vary:f>.17&&f<.82?.010*vary:0;
         break;
-      case 'kilns':
-        landmark=f>.31&&f<.43?features*vary:f>.49&&f<.74?.021*vary:0;
-        break;
-      case 'reservoir':
-        landmark=features*Math.max(0,1-Math.abs(f-.46)*4.1)*vary;
-        break;
-      case 'turbine':
-        landmark=f>.45&&f<.52?features*vary:.013*vary;
-        break;
-      default:landmark=features*vary*(1-Math.abs(f-.5)*2);
     }
     profile[i*4]=255*clamp(mountain*2.8);
     profile[i*4+1]=255*clamp(nearer*2.8);
@@ -556,15 +546,16 @@ function makeSky(T,maps,air){
           col=mix(col*.77,col*1.12+atmosphere*.095,edge);
         `:''}
         ${sunset?`
-          float streak=texture2D(clouds,vec2(u*2.9,h*1.67+.42)).r;
+          float streak=texture2D(clouds,vec2(u*3.,h*1.67+.42)).r;
           float ember=exp(-abs(h-.09)*4.1);
           col=mix(col,vec3(1.13,.36,.15),ember*clamp(.31+streak*.74,0.,1.));
           col*=.64+streak*.86;
         `:''}
         ${night?`
-          float band=.29+.085*sin(21.*u+yardTime*.04)+.064*sin(9.*u+yardTime*.069);
+          float angle=u*6.2831853;
+          float band=.29+.085*sin(3.*angle+yardTime*.04)+.064*sin(2.*angle+yardTime*.069);
           float q=h-band;
-          float curtain=exp(-abs(q)*5.2)*smoothstep(-.007,.05,q)*(.64+.27*sin(85.*u)+.14*sin(u*276.5+yardTime*.17));
+          float curtain=exp(-abs(q)*5.2)*smoothstep(-.007,.05,q)*(.64+.27*sin(14.*angle)+.14*sin(angle*44.+yardTime*.17));
           col+=curtain*mix(vec3(.046,.66,.53),vec3(.48,.13,.75),smoothstep(.09,.29,q));
           vec2 uvStar=vec2(u,h)*vec2(1420.,218.);
           vec2 cell=floor(uvStar);
@@ -578,7 +569,10 @@ function makeSky(T,maps,air){
           vec4 rim=texture2D(ridge,vec2(u,clamp(h*${maps.theme==='relay'?'.74':'1.9'},.001,.499)));
           col=mix(col,atmosphere*(.56+rim.r*.65),rim.a*.62);
         `:''}
-        ${extraSky?`
+        ${hasDistrictRim(maps.theme)?`
+          vec4 skyTile=texture2D(profile,vec2(u,clamp(h*2.91,0.,1.)));
+          col=mix(col,skyTile.rgb*skyTile.rgb,skyTile.a);
+        `:extraSky?`
           vec3 horizon=texture2D(profile,vec2(u,.5)).rgb/2.8;
           vec3 air=atmosphere*(.49+.17*l);
           col=mix(col,air,1.-smoothstep(-.004,.009,h-horizon.r));

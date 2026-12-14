@@ -1100,21 +1100,29 @@ export function createCast(T,scene){
     if(h.first){
       h.angle=facing;h.turn=0;h.spin=h.chase=h.brake=h.absorb=h.pivot=h.flick=0;
       h.gaze=clamp(wrap(focus-facing),-.75,.75);
+      h.neckRate=h.eyes=h.amble=0;
     }
     if(dead||!dt)return;
     const heavy=h.kind==='heavy', quick=h.kind==='runner';
     const limit=heavy?3.2:quick?4.25:3.82;
     // Ramp up in the first 70–100 ms and brake before reaching the turn.
-    const d=wrap(facing-h.angle);
+    // Across the blind arc, let the first committed shoulder choose a
+    // side. Small changes either side of pi should not reverse the turn.
+    let d=wrap(facing-h.angle);
+    if(Math.abs(d)>2.84&&Math.abs(h.spin)>.25)d=Math.sign(h.spin)*Math.abs(d);
     const speed=clamp(d*7.25,-limit,limit);
     const response=1-Math.exp(-dt*(heavy?14:18));
     h.spin=mix(h.spin,speed,response);
     const step=dt*h.spin;
     h.angle+=step;h.turn=d-step;
     const err=wrap(focus-h.angle);
-    const aim=Math.abs(err)>2.84?Math.sign(h.gaze||h.spin||err)*.84:clamp(err,-.84,.84);
-    const neck=h.gaze-step, follow=(aim-neck)*(1-Math.exp(-dt*16));
-    h.gaze=neck+clamp(follow,-6.4*dt,6.4*dt);
+    const aim=Math.abs(err)>2.84?Math.sign(h.spin||h.gaze||err)*.84:clamp(err,-.84,.84);
+    // Eyes acquire a passing subject first. Carry angular velocity across
+    // frames, rather than jumping to full head speed in a single frame.
+    const neck=h.gaze-step, residual=aim-neck;
+    h.eyes=mix(h.eyes,clamp(1.85*residual,-1,1),1-Math.exp(-dt*33));
+    h.neckRate=mix(h.neckRate,clamp(residual*15/(1+dt*6),-6.05,6.05),dt*21/(1+dt*21));
+    h.gaze=clamp(neck+dt*h.neckRate,-.94,.94);
     h.chase=mix(h.chase,h.gaze,1-Math.exp(-dt*(heavy?7.6:9.4)));
     h.pivot=mix(h.pivot,h.spin/limit,1-Math.exp(-dt*8.2));
     h.flick=mix(h.flick,h.pivot,1-Math.exp(-dt*7.3));
@@ -1131,7 +1139,7 @@ export function createCast(T,scene){
     h.vz=mix(h.vz,movingNormally?dz/dt:0,response);
     const pace=Math.hypot(h.vx,h.vz),moving=fall(pace,.1,.85);
     const lateral=(tx*h.vx-tz*h.vz)/Math.max(.05,pace);
-    const width=(heavy?.181:fast?.146:.164)+.01*j-(fast?.056:.035)*moving+.058*Math.abs(lateral);
+    const width=(heavy?.181:fast?.146:.164)+.01*j-(fast?.056:.035)*moving+.058*Math.abs(lateral)+.036*moving*Math.abs(h.pivot);
     const stagger=h.sign*mix(.11+.029*j+.085*(1-wake),.008, moving);
     if(!h.feet || distance>.6){
       h.feet=[{s:-1},{s:1}];
@@ -1172,7 +1180,10 @@ export function createCast(T,scene){
       f.budget=clamp(.335+lead,.21,span);
       f.t=0;f.duration=Math.min(period*mix(.77,.98,fall(rate,.65,2.35)),f.budget/rate);
       const pivot=1-fall(rate,.56,1.23);
-      const cadence=mix(period,heavy?.344:fast?.299:.316,pivot);
+      // A slow walk needs a full unsupported swing. Reserve quick, short
+      // steps for turning in place rather than shuffling down the path.
+      const strolling=fall(pace,.1,.34)*(1-fall(Math.abs(h.spin),.3,1.32));
+      const cadence=mix(period,heavy?.344:fast?.299:.316,pivot*(1-strolling));
       f.duration=Math.min(f.duration,cadence*.92);
       const elapsed=Math.min(dt,-h.wait);
       f.lead=Math.min(.346/rate,period*.55);
@@ -1216,7 +1227,7 @@ export function createCast(T,scene){
       const support=h.feet[f.s===1?0:1];
       const gap=f.s*((f.x-support.x)*tx-(f.z-support.z)*tz);
       const horizon=(f.x-support.x)*tz+(f.z-support.z)*tx;
-      const clear=.159-.078*fall(Math.abs(horizon),.15,.40);
+      const clear=.159-(.078-.044*Math.abs(h.pivot))*fall(Math.abs(horizon),.15,.40);
       const push=f.s*Math.max(0,clear-gap)*fall(t,0,.48);
       f.x+=push*tx; f.z-=push*tz;
       f.arc=arch*arch;
@@ -1354,7 +1365,12 @@ export function createCast(T,scene){
       footprints(h,a,dt,dx,dz,tx,tz,ground,dead,wake);
       const kneel=(1-wake)*(1-falling),approach=(1-entry)*(1-falling);
       const walk=h.stride*(1-fall(n,0,.45)),alert=h.alert*(1-falling)*wake;
-      const m=h.beat*walk,support=h.support*(1-falling);
+      // The stride blend is tuned for running. Give the shoulder girdle
+      // its own counterstep when a slow walker would otherwise appear idle.
+      const speedNow=Math.hypot(h.vx,h.vz);
+      h.amble=mix(h.amble,fall(speedNow,.07,.34)*(1-fall(speedNow,.85,1.75)),1-Math.exp(-dt*10));
+      const amble=h.amble*(1-falling);
+      const m=h.beat*mix(walk,.71,amble),support=h.support*(1-falling);
       // Heel strike, then shoulder drop and a delayed response at the wrist.
       // Use the same event as the audible step, independent of actor clocks.
       const beat=h.strikeAge*(heavy?4.7:runner?6.3:5.4);
@@ -1376,7 +1392,7 @@ export function createCast(T,scene){
       // Only cycle through small jobs while actually at rest. Each person
       // has a separate clock; motion interrupts at the current blend rather
       // than cutting directly to a fresh pose on the first moving frame.
-      const quiet=(1-fall(walk,.025,.32))*(1-fall(Math.abs(h.spin),.19,1.32))
+      const quiet=(1-fall(speedNow,.035,.22))*(1-fall(Math.abs(h.spin),.19,1.32))
         *fall(h.stopAge,1.03,1.49)*wake*(1-approach);
       h.restBlend=mix(h.restBlend,quiet,1-Math.exp(-dt*(quiet<h.restBlend?9.5:4.1)));
       const clock=(time+2.14*h.phase)/(4.52+.67*Math.sin(h.phase));
@@ -1391,7 +1407,7 @@ export function createCast(T,scene){
       const hurt=h.hit*(1-falling);
       const weight=(.62*Math.sin(h.phase+.5)+.27*sway)*(1-walk)*(1-land)+.68*restSide;
       const twist=(runner?-.23:heavy?.26:.085*sign+.085*Math.cos(h.phase))*(1-falling)+.17*weight;
-      const glance=.22*Math.sin(.94*time+h.phase)*fall(Math.sin(1.89*time+h.phase),.24,.84)*(1-land)*(1-hands);
+      const glance=.22*Math.sin(.94*time+h.phase)*fall(Math.sin(1.89*time+h.phase),.24,.84)*(1-land)*(1-hands)*(1-.86*Math.abs(h.pivot));
       const lead=h.gaze*(1-land);
       const wheel=h.pivot*(1-land),trail=h.flick*(1-land);
       const chestYaw=(.34*h.chase+.122*wheel)*(1-land);
@@ -1401,7 +1417,7 @@ export function createCast(T,scene){
         const cycle=3.35+.83*Math.sin(h.phase);
         const tick=(time+h.phase*.53)%cycle;
         const blink=fall(tick,.02,.092)*(1-fall(tick,.113,.22));
-        const look=.004*Math.sin(1.7*time+h.phase)+.035*glance+.009*check;
+        const look=clamp(.004*Math.sin(1.7*time+h.phase)+.035*glance+.009*check+.031*h.eyes,-.04,.04);
         h.expression.set(Math.max(blink,fall(n,.23,.63),fall(hurt,.07,.54)),look*(1-falling),alert);
       }
       // Pelvis and foot targets stay in phase. A turn loads the upper body
@@ -1544,7 +1560,7 @@ export function createCast(T,scene){
         const tuck=Math.max(0,-s*restSide);
         const shoulder=(leading?.63:-.13)*h.shoulder;
         const forearm=(leading?.35:.18)*h.cuff;
-        arm.position.y=.442+inhale+.031*reflex+.034*pull;
+        arm.position.y=.442+inhale+.031*reflex+.034*pull-.018*s*h.roll*amble;
         arm.position.z=-.027*reflex+.011*wind+.019*pull;
         const armX=mix(-raise+swing-.28*hurt-(brace?.73:.015)*kneel-shoulder+s*.052*catchStep,
           -.10+.074*s*sign,falling)+release*(.46-.137*s*spill-.074*s*sign);

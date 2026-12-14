@@ -265,3 +265,69 @@ test('occlusion matches independent corner rays from all four sides, including t
   }
   assert.ok(hidden>30);
 });
+
+// The terrain uses a different shading normal than the actual triangles.
+// Deliberately point every shading normal at the viewer: only the winding
+// of the positions tells us whether the GPU could display the triangle.
+function foldedBank(side=T.FrontSide){
+  const {scene,world,camera,frame}=setup();
+  world.rotation.y=0;world.position.set(0,0,0);
+  world.name='White Silt / the wash';
+  camera.aspect=1.8;camera.position.set(0,1.5,0);
+  const geo=new T.BufferGeometry(),xyz=[],idx=[],normals=[];
+  for(let i=0;i<24*14+3;i++){
+    const x=(Math.floor(i/14)-11.5)*.32, z=-6-.023*(i%14);
+    xyz.push(x,1,z, x+.08,2,z, x-.07,1.7,z);
+    normals.push(0,0,1,0,0,1,0,0,1);
+    if(i%4===0)idx.push(3*i,3*i+1,3*i+2);
+    else idx.push(3*i,3*i+2,3*i+1);
+  }
+  geo.setIndex(idx);
+  geo.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  geo.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
+  const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({side}));
+  mesh.name='Wet aggregate, silt and slush';world.add(mesh);
+  installMobileVisibility(T,scene,camera);
+  return {frame,camera,idx,geo,view:()=>Array.from(geo.index.array.subarray(0,geo.drawRange.count))};
+}
+
+test('back-facing ground masks survive wider mirror strips, identical projections and shadow restoration',()=>{
+ const {frame,camera,idx,view}=foldedBank();
+ const front=idx.filter((v,i)=>Math.floor(i/3)%4===0);
+ frame();assert.deepEqual(view(),front);
+ const mirror=camera.clone(),target={};
+ mirror.userData.siltReflection=target;
+ for(const aspect of [.45,.86,1.8,.72,1.8,.22]){
+   mirror.aspect=aspect;frame(mirror,target);
+   if(aspect===1.8)assert.deepEqual(view(),idx,'mirror must not inherit main masks');
+   else assert.ok(view().length>0&&view().length<idx.length);
+   frame();assert.deepEqual(view(),front,'mirror overwrote a cached index slot');
+   frame(camera,null,true);assert.deepEqual(view(),idx,'shadow pass requires complete topology');
+   frame();assert.deepEqual(view(),front);
+ }
+ camera.position.set(0,1.5,-12);camera.rotation.y=Math.PI;frame();
+ assert.deepEqual(view(),idx.filter((v,i)=>Math.floor(i/3)%4!==0));
+ const two=foldedBank(T.DoubleSide);two.frame();assert.deepEqual(two.view(),two.idx);
+});
+
+test('translated and rotated mobile cameras retain every in-frustum front face of folded ground',()=>{
+ const {frame,camera,idx,geo,view}=foldedBank();
+ const p=geo.attributes.position,box=new T.Box3(),tri=new T.Triangle();
+ const normal=new T.Vector3(),eye=new T.Vector3();
+ for(let i=0;i<80;i++){
+   const a=.1*i;
+   camera.position.set(4.5*Math.sin(a),1.6+.2*Math.sin(2*a),-6+3.6*Math.cos(a));
+   camera.lookAt(0,1.5,-6);camera.aspect=i%3===2?2.01:.48;
+   const f=frame(),actual=view();let next=0;
+   for(let t=0;t<idx.length;t+=3){
+     if(actual[next]===idx[t]){assert.deepEqual(actual.slice(next,next+3),idx.slice(t,t+3));next+=3;continue}
+     tri.a.fromBufferAttribute(p,idx[t]);tri.b.fromBufferAttribute(p,idx[t+1]);tri.c.fromBufferAttribute(p,idx[t+2]);
+     box.setFromPoints([tri.a,tri.b,tri.c]);
+     if(f.intersectsBox(box)){
+       const d=tri.getNormal(normal).dot(eye.subVectors(camera.position,tri.a));
+       assert.ok(d<-.089,'missing front-facing or silhouette triangle');
+     }
+   }
+   assert.equal(next,actual.length);
+ }
+});

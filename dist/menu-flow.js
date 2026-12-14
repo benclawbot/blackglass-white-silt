@@ -22,3 +22,19 @@ export function cycleDialog(event,panel,focused){
  event.preventDefault();
  (reverse?active.at(-1):active[0]).focus();
 }
+
+// A preview never navigates. Show the section *after the selection* rather
+// than the first unfinished section, so another tap can browse the rest.
+export function directoryState(levels,completed,selected,next){
+ const target=next===levels[selected]?null:next;
+ const count=levels.reduce((n,level)=>n+Number(completed.has(level.id)),0);
+ const number=target?String(levels.indexOf(target)+1).padStart(2,'0'):'';
+ const message=target?'Preview unfinished sector '+number+': '+target.title:
+  count===levels.length?'All sectors complete':'Last unfinished sector selected';
+ return {
+  target,
+  count:count+' / '+levels.length+' CLEAR',
+  label:target?'PREVIEW '+number+' ›':count===levels.length?'ALL CLEAR':'LAST OPEN',
+  description:count+' of '+levels.length+' sectors complete. '+message
+ };
+}

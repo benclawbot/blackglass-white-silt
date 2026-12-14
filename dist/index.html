@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111921"><meta name="description" content="BLACKGLASS: White Silt. An original stormbound first-person campaign slice.">
-<meta name="white-silt-build" content="v29">
+<meta name="white-silt-build" content="v30">
 <title>BLACKGLASS / White Silt</title><link rel="stylesheet" href="./screen.css"></head><body>
 <main id="world" tabindex="-1" aria-label="White Silt game" aria-describedby="objective"><div id="film"></div><div id="captureCrack" aria-hidden="true"></div><div id="fall"></div></main>
 <section id="hud" aria-label="Mission status" hidden>
@@ -27,9 +27,14 @@
 <section id="cover" class="plate" aria-label="White Silt title">
 <div id="titlePreview" hidden aria-hidden="true"></div>
 <div id="titleBrief" class="briefPage">
-<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V29</span></div>
+<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V30</span></div>
 <h1 id="siltTitle" aria-live="polite" aria-atomic="true"><span id="headline">WHITE</span><br><em id="headlineTail">SILT</em></h1>
-<div id="missionLabel"><strong id="placeName">Quarry wash · Snowstorm</strong><span id="modeName">Crew evacuation</span></div>
+<div id="briefFacts">
+  <div id="missionLabel"><strong id="placeName">Quarry wash · Snowstorm</strong><span id="modeName">Crew evacuation</span></div>
+  <button id="previewOpen" type="button" disabled aria-controls="siltTitle synopsis chapterSelect">
+    <span id="sectorCount"></span><span id="sectorTicks" aria-hidden="true"></span><span id="openLabel"></span>
+  </button>
+</div>
 <p id="synopsis">The quarry alarms died in the storm. Reach the relay, restore the lift, and get the crew out.</p>
 <p id="chapterBadge" aria-live="polite" hidden></p>
 <div id="browse" class="chapterRow" hidden>
@@ -38,8 +43,9 @@
   <button type="button" id="briefNext" aria-label="Preview next level">›</button>
 </div>
 <div id="titleActions" class="menuRow">
-  <button id="continueGame" type="button" hidden>RESUME</button>
+  <button id="continueGame" type="button" aria-describedby="state" hidden>RESUME</button>
   <button id="chapterGo" type="button" aria-describedby="chapterBadge" hidden>LOAD LEVEL</button>
+  <button id="returnBrief" type="button" class="muted" hidden>‹ BACK</button>
   <button id="campaignReturn" type="button" hidden></button>
   <button id="start" disabled>BEGIN MISSION</button>
 </div>

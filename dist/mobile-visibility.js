@@ -1,7 +1,7 @@
 // Only immutable, level-scale batches are compacted. Every candidate keeps its
 // original transform, color, and relative draw order. We never cull by distance
-// or sampled depth; the whole expanded box must be outside a camera plane
-// or hidden behind a single known, solid face of the static yard masonry.
+// or sampled depth. Box tests use padded extents, facing tests use only
+// immutable triangles already culled by the renderer’s FrontSide mode.
 const PAD=.09;
 
 function gatherBounds(T,mesh){
@@ -147,17 +147,56 @@ function staticBatch(T,mesh){
   };
 }
 
+// Front-only terrain and inlets: precompute the exact geometric planes,
+// not interpolated lighting normals. A plane known to face away throughout
+// a small sphere remains so on a fast pan. Keep all possible silhouettes.
+// Each strip fits in a bit mask. Never applied to mirrors or shadow bakes.
+function oneSided(T,mesh,src,stride){
+  if(stride>31*3||mesh.matrixWorld.determinant()<=0)return null;
+  const n=src.length/3,groups=Math.ceil(src.length/stride);
+  const p=mesh.geometry.attributes.position;
+  const normals=new Float32Array(n*4),off=new Uint32Array(groups);
+  const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3(),last=new T.Vector3(Infinity,0,0);
+  function fetch(out,k){return out.fromBufferAttribute(p,src[k]).applyMatrix4(mesh.matrixWorld)}
+  for(let i=0;i<n;i++){
+    fetch(a,i*3);
+    fetch(b,i*3+1).sub(a).cross(fetch(c,i*3+2).sub(a)).normalize();
+    b.toArray(normals,4*i);
+    normals[i*4+3]=-b.dot(a);
+  }
+  const safe=.42;
+  return eye=>{
+    const mat=mesh.material;
+    if(!eye?.isPerspectiveCamera||mat.side!==T.FrontSide||mat.wireframe||mat.displacementMap)return null;
+    const e=eye.matrixWorld.elements;
+    const x=e[12],y=e[13],z=e[14];
+    if(a.set(x,y,z).distanceToSquared(last)<=safe*safe)return off;
+    last.copy(a);
+    for(let i=0,j=0;i<groups;i++){
+      let bits=0;
+      for(let k=0;k<stride/3&&j<n*4;k++,j+=4){
+        if(x*normals[j]+y*normals[j+1]+z*normals[j+2]+normals[j+3]<-safe-PAD)bits|=1<<k;
+      }
+      off[i]=bits;
+    }
+    return off;
+  };
+}
+
 // Terrain already has row-major triangles. Keep them in their existing
 // relative order; skip contiguous strips only if the entire strip misses.
 // Vertex data and all game-space height/collision functions are untouched.
-function staticIndex(T,mesh,stride){
+function staticIndex(T,mesh,stride,reject=false){
   const geo=mesh.geometry,index=geo.index;
   const n=Math.ceil(index.count/stride);
   const src=index.array.slice(), points=geo.attributes.position;
   const bounds=new Float32Array(n*6), slots=new Uint32Array(n);
+  const faces=reject?oneSided(T,mesh,src,stride):null;
+  const masks=faces?new Uint32Array(n):null;
+  const offsets=faces?new Uint32Array(n):null;
   const box=new T.Box3(),v=new T.Vector3();
   for(let i=0;i<n;i++){
-    slots[i]=i;
+    slots[i]=i;if(offsets)offsets[i]=i*stride;
     box.makeEmpty();
     for(let j=i*stride;j<Math.min((i+1)*stride,index.count);j++){
       box.expandByPoint(v.fromBufferAttribute(points,src[j]));
@@ -167,25 +206,45 @@ function staticIndex(T,mesh,stride){
   }
   if(!geo.boundingSphere)geo.computeBoundingSphere();
   index.setUsage(T.DynamicDrawUsage);
-  return (planes,hidden)=>{
+  // A mirror may replace many short, masked strips with fewer, longer
+  // ones and overwrite stale index slots. Trust only the last live prefix.
+  let live=n;
+  return (planes,hidden,eye)=>{
     let count=0,first=index.count,end=0,write=0;
+    const back=faces?.(eye);
     for(let i=0;i<n;i++){
       if(planes&&(!inView(bounds,i*6,planes)||hidden?.(bounds,i*6)))continue;
       const offset=i*stride, length=Math.min(stride,index.count-offset);
-      if(slots[count]!==i){
+      const mask=back?back[i]:0;
+      if(mask&&mask===(1<<(length/3))-1)continue;
+      const moved=slots[count]!==i || (faces&&(count>=live||offsets[count]!==write||masks[count]!==mask));
+      if(moved){
         slots[count]=i;
-        first=Math.min(first,write);end=write+length;
-        for(let j=0;j<length;j++)index.array[write+j]=src[offset+j];
+        if(faces){offsets[count]=write;masks[count]=mask;}
+        first=Math.min(first,write);
+        if(!mask){
+          for(let j=0;j<length;j++)index.array[write++]=src[offset+j];
+        }else for(let j=0;j<length;j+=3){
+          if(mask&(1<<(j/3)))continue;
+          index.array[write++]=src[offset+j];
+          index.array[write++]=src[offset+j+1];
+          index.array[write++]=src[offset+j+2];
+        }
+        end=write;
+      }else{
+        write+=length;
+        for(let m=mask;m;m&=m-1)write-=3;
       }
-      write+=length;count++;
+      count++;
     }
+    live=count;
     geo.setDrawRange(0,write);
     if(end>first)dirty(index,first,end);
   };
 }
 
 export function installMobileVisibility(T,scene,camera){
-  let walls,occluding=false;
+  let walls,occluding=false,reflected=false;
   const chunks=[],crop=new T.Matrix4(),clip=new T.Matrix4(),last=new T.Matrix4(),frustum=new T.Frustum();
   // Only the permanently bolted parts. Doors, lever and rotor must keep
   // their animated transforms, timers and mutable per-instance colours.
@@ -227,7 +286,7 @@ export function installMobileVisibility(T,scene,camera){
     }else if(obj.geometry?.index&&obj.name==='Wet aggregate, silt and slush'){
       // 98 cells per strip. Eight used to span unrelated opposite banks at
       // each row boundary; seven divides the row with no wraparound.
-      chunks.push(staticIndex(T,obj,7*6));
+      chunks.push(staticIndex(T,obj,7*6,true));
     }else if(obj.geometry?.index&&obj.name==='Works / frozen aggregate'){
       // Rooms have a quad per tile. Outdoor grades have 4x4 subtiles.
       // Keep each row of each tile independent even across solid gaps.
@@ -261,7 +320,7 @@ export function installMobileVisibility(T,scene,camera){
     for(const cut of group.children){
       if(!cut.isMesh||!cut.geometry.index)continue;
       cut.geometry.setIndex(cut.geometry.index.clone());
-      chunks.push(staticIndex(T,cut,24*3));
+      chunks.push(staticIndex(T,cut,24*3,true));
     }
     last.elements[0]=NaN; // process an unchanged view on the next draw
     scene.removeEventListener('childadded',onAdded);
@@ -290,7 +349,7 @@ export function installMobileVisibility(T,scene,camera){
     before?.call(this,renderer,world,eye,target);
     // The shallow mirror supplies its own oblique view, not the player's.
     // Restore full geometry for other targets and actual shadow bakes.
-    const mirror=target&&eye.userData?.siltReflection===target;
+    const mirror=!!target&&eye.userData?.siltReflection===target;
     if((!mirror&&(eye!==camera||target))||(renderer.shadowMap?.enabled&&shadowPass())){
       if(clipped){for(const update of chunks)update(null);clipped=false;}
       return;
@@ -305,11 +364,11 @@ export function installMobileVisibility(T,scene,camera){
       clip.premultiply(crop);
     }
     const use=!!(walls&&!mirror&&walls.active(eye));
-    if(clipped&&clip.equals(last)&&use===occluding)return;
-    occluding=use;
+    if(clipped&&clip.equals(last)&&use===occluding&&mirror===reflected)return;
+    occluding=use;reflected=mirror;
     last.copy(clip);clipped=true;
     frustum.setFromProjectionMatrix(clip);
     if(use)walls.project(eye,frustum.planes);
-    for(const update of chunks)update(frustum.planes,use?walls.behind:null);
+    for(const update of chunks)update(frustum.planes,use?walls.behind:null,mirror?null:eye);
   };
 }

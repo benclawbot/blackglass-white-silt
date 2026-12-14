@@ -21,7 +21,7 @@ import { installMobileVisibility } from './mobile-visibility.js';
 import { createMobileEdges, createEdgeBudget } from './mobile-edges.js';
 import { createSceneLoad } from './scene-load.js';
 import { installGraphicsRecovery } from './graphics-recovery.js';
-import { retryCopy, cycleDialog } from './menu-flow.js';
+import { retryCopy, cycleDialog, directoryState } from './menu-flow.js';
 import { createPresentationRig } from './presentation-rig.js';
 import { createPresentationLens, allowLens, allowMobileLens } from './presentation-lens.js';
 import { captureFov, captureStrength, createCapturePressure, createCaptureGpuMeter, updateMeter, captureClock } from './bodycam-pipeline.js';
@@ -45,6 +45,10 @@ const menuStill=posterSurface($('switchStill'),()=>document.createElement('img')
 let switching=false;
 const completed=new Set();
 const sectorOptions=[];
+const sectorTicks=CAMPAIGN_LEVELS.map(()=>{
+ const mark=document.createElement('i');$('sectorTicks').append(mark);return mark;
+});
+let pendingBrief=null;
 const recordKey='blackglass:white-silt:times:1';
 const best=Object.create(null),runLog=createRouteLog(chapter);
 const recordId=chapter?.id||'field';
@@ -75,18 +79,29 @@ function markSectors(){
   row.textContent=(completed.has(level.id)?'✓ ':'')+(index+1)+'. '+level.title;
  }
 }
+function showDirectory(selected){
+ const info=directoryState(CAMPAIGN_LEVELS,completed,selected,nextSector(CAMPAIGN_LEVELS,completed,selected));
+ pendingBrief=info.target;
+ text('sectorCount',info.count);text('openLabel',info.label);
+ const action=$('previewOpen');
+ action.disabled=!pendingBrief;
+ action.setAttribute('aria-label',info.description);action.title=info.description;
+ for(const [index,bar] of sectorTicks.entries()){
+  bar.classList.toggle('clear',completed.has(CAMPAIGN_LEVELS[index].id));
+  bar.classList.toggle('selected',index===selected);
+ }
+}
 function previewChapter(){
  const selected=CAMPAIGN_LEVELS.findIndex(level=>level.id===$('chapterSelect').value);
  const entry=CAMPAIGN_LEVELS[selected];
  const different=selected!==chapterIndex;
  const held=!$('continueGame').hidden;
  const info=briefFor(CAMPAIGN_LEVELS,selected,originalBrief);
- const badge=entry?[completed.has(entry.id)&&'Cleared']:
-  [completed.size&&completed.size+' / '+CAMPAIGN_LEVELS.length+' sectors cleared'];
+ const badge=entry?[completed.has(entry.id)&&'Cleared']:[];
  const record=best[entry?.id||'field'];
  if(record)badge.push('Best '+routeClock(record));
  if(sessionOnly)badge.push('This session only');
- text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V29');
+ text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V30');
  const named=different||!!entry;
  const [firstLine,...rest]=named?info.name.toUpperCase().split(' '):['WHITE','SILT'];
  text('headline',firstLine);text('headlineTail',rest.join(' '));
@@ -94,12 +109,17 @@ function previewChapter(){
  $('siltTitle').classList.toggle('alternate',named);
  $('titlePreview').hidden=!different;
  titleStill(different?info.picture:'');
+ showDirectory(selected);
  const first=nextSector(CAMPAIGN_LEVELS,completed,-1);
  $('campaignReturn').hidden=!!(held||different||!first||first===chapter||!(completed.size||best.field)||$('start').disabled);
  if(!$('campaignReturn').hidden)text('campaignReturn','NEXT · '+first.title.toUpperCase());
  text('start',held?'RESTART':(record||completed.has(entry?.id))?'REPLAY':'BEGIN MISSION');
  if(!$('start').disabled)text('state',different?(held?'PAUSED · '+currentBrief.name.toUpperCase():'PREVIEW · LOAD TO SWITCH LEVELS'):held?'CURRENT RUN PAUSED':'MISSION READY');
  if(different&&held)badge.push('Loading ends your current run.');
+ text('continueGame',different?'RESUME '+currentBrief.number:'RESUME');
+ text('chapterGo',held?'LOAD '+info.number:'LOAD LEVEL');
+ $('returnBrief').hidden=!different||held;
+ $('returnBrief').setAttribute('aria-label','Back to '+currentBrief.name);
  text('synopsis',info.description);
  text('chapterBadge',badge.filter(Boolean).join(' · '));
  $('chapterBadge').hidden=!$('chapterBadge').textContent;
@@ -134,8 +154,12 @@ function browse(delta){
  picker.value=stepBrief(CAMPAIGN_LEVELS,picker.value,delta);
  previewChapter();
 }
+function returnToCurrent(){
+ $('chapterSelect').value=chapter?.id||'';
+ previewChapter();$('chapterSelect').focus?.({preventScroll:true});
+}
 function openChapter(id){
- if(!window.location?.href)return;
+ if(document.hidden||!window.location?.href)return;
  const page=new URL(window.location.href);
  if(CAMPAIGN_LEVELS.some(level=>level.id===id))page.searchParams.set('chapter',id);
  else page.searchParams.delete('chapter');
@@ -151,6 +175,12 @@ for(const picker of [$('chapterSelect'),$('pauseSelect')]){
  picker.value=chapter?.id||'';
 }
 markSectors();previewChapter();$('browse').hidden=false;
+$('previewOpen').addEventListener('click',()=>{
+ if(!pendingBrief||document.hidden)return;
+ $('chapterSelect').value=pendingBrief.id;previewChapter();
+ if($('previewOpen').disabled)$('chapterSelect').focus?.({preventScroll:true});
+});
+$('returnBrief').addEventListener('click',returnToCurrent);
 $('briefPrev').addEventListener('click',()=>browse(-1));
 $('briefNext').addEventListener('click',()=>browse(1));
 $('switchCancel').addEventListener('click',cancelPreview);
@@ -360,6 +390,9 @@ function lockLook(event){
 // Keep location and mission blockers legible when the navigation line settles.
 // The actual mission timer and inputs are never driven by UI transitions.
 let shownObjective='', announcedAt=0, shownPhase=-1, shownHealth=-1;
+// One line in memory for the current section only. Never replay a stale
+// call on the live region or attach position/history to local records.
+let recentCall='',callSection=-1;
 function updateReadout(s, direction, impact, rounds, resetting){
  if(shownPhase!==s.phase){
   shownPhase=s.phase;
@@ -376,6 +409,7 @@ function updateReadout(s, direction, impact, rounds, resetting){
  const urgent=!!s.prompt || s.stage==='charge' || s.objective.includes(' · ');
  $('task').classList.toggle('settled',!urgent && s.elapsed-announcedAt>=4);
  text('bearing',direction);
+ if(s.caption&&s.stage!=='sector'){recentCall=s.caption;callSection=s.phase}
  text('radio',s.caption||'');
  text('impact',impact);
  const hp=Math.ceil(clamp(s.hp/s.maxHp,0,1)*100);
@@ -399,7 +433,7 @@ function begin(checkpoint=false,event){
  gait=lean=beat=followYaw=followPitch=dustStep=0;impactFrom=null;fx.reset();
  headYaw=player.heading;headPitch=player.tilt;mode='play';
  previousGround=null;travelSpeed=0;worldFlashUntil=-1;lensDamage=0;stepPulse=false;recordSecond=-1;rig.reset();syncPresentation();
- runLog.start(player,prior);
+ runLog.start(player,prior);recentCall='';callSection=-1;
  cast.reset();cover.hidden=end.hidden=true;hud.hidden=false;
  shownObjective='';
  const state=mission.state;
@@ -435,7 +469,8 @@ function showRoute(c,win){
  }
  text('routeTitle',win?'ROUTE COMPLETE':'FIELD LOG');
  text('runClock',[routeClock(seconds),improved&&previous?'New best':previous&&'Best '+routeClock(previous)].filter(Boolean).join(' · '));
- let hint=c.screen==='fail'?retryCopy(chapter,c).detail:c.caption||chapter?.brief||originalBrief;
+ const previousCall=!chapter&&c.phase===callSection&&recentCall?'Last radio · '+recentCall:'';
+ let hint=c.screen==='fail'?retryCopy(chapter,c).detail:c.caption||previousCall||chapter?.brief||originalBrief;
  if(win){
   hint='';
   if(c.bonus&&chapter?.id==='beacon')hint='Dawn ending · Three beacons lit.';
@@ -612,9 +647,10 @@ function draw(dt,ts,elapsed){
  const canUseLens=capture&&capturePressure.tier>0&&lens?.available!==false&&
   typeof renderer.copyFramebufferToTexture==='function'&&(mobile?allowMobileLens:allowLens)({mobile,quiet,low,
   pressured:renderBudget.pressured(),width:renderer.domElement.width,height:renderer.domElement.height,strength});
- // Keep an adaptive lens downgrade from looking like a sudden zoom.
+ // Full optics use a different projection on either screen class.
+ // Keep an adaptive or failed lens downgrade from looking like a snap.
  const targetLens=canUseLens?1:0;
- lensBlend=!mobile||!capture||low?null:lensBlend==null?targetLens:
+ lensBlend=!capture||low?null:lensBlend==null?targetLens:
    lensBlend+(targetLens-lensBlend)*-Math.expm1(-dt*14);
  const fullFov=captureFov(baseFov,camera.aspect,strength,p.focus,p.sprint||0,low);
  const liteFov=lensBlend==null?fullFov:captureFov(baseFov,camera.aspect,strength,p.focus,p.sprint||0,true);
@@ -697,12 +733,14 @@ function updateAction(s){
 function update(ts){
  requestAnimationFrame(update);
  const elapsed=ts-(last||ts),dt=Math.min(.045,elapsed/1000);last=ts;
- if(!ready)return;
- if(resizePending)zoomSize();
- // An alternate sector preview is opaque; the current world cannot show.
+ // Some WebViews keep requesting frames behind another app. Never
+ // render hidden pages. Accumulate orientation changes while obscured
+ // and resize just once, before the first visible draw.
+ if(!ready||document.hidden)return;
  if(mode==='title'&&!$('titlePreview').hidden&&!$('titleBrief').hidden){
   staticSlate=null;return;
  }
+ if(resizePending)zoomSize();
  // No need to compete with settings gestures for GPU time. Refresh often
  // enough to show optional scenery, and invalidate on size/exposure changes.
  if(mobile&&mode==='title'){
@@ -776,7 +814,7 @@ document.addEventListener('keydown',e=>{
    e.preventDefault();cancelPreview();return;
   }
   if(mode==='title'&&!$('titlePreview').hidden){
-   e.preventDefault();$('chapterSelect').value=chapter?.id||'';previewChapter();return;
+   e.preventDefault();returnToCurrent();return;
   }
  }
  if(mode==='pause'&&e.code==='KeyP'&&!e.repeat&&$('optionsBody').hidden&&e.target?.tagName!=='SELECT'){
@@ -859,13 +897,26 @@ function interrupt(){
 window.addEventListener('blur',interrupt);
 window.addEventListener('pagehide',interrupt);
 document.addEventListener('freeze',interrupt);
+function syncDirectory(){
+ // A different tab may have finished the suggested sector. Refresh only
+ // the directory, never the scene, its parked run or the selected level.
+ const active=document.activeElement;
+ restoreRecords();restoreCompleted();markSectors();
+ if(mode==='title'){
+  previewChapter();
+  if((active?.id==='campaignReturn'&&active.hidden)||(active?.id==='previewOpen'&&active.disabled))
+   $('chapterSelect').focus?.({preventScroll:true});
+ }else if(mode==='pause'||mode==='fail')previewSwitch();
+ else if(mode==='win'){
+  refreshEnding();
+  if(active?.id==='campaignNext'&&active.hidden)$('retry').focus?.({preventScroll:true});
+ }
+}
 window.addEventListener('pageshow',event=>{
- if(!event.persisted)return;
- // Native controls and storage may have changed while a second sector ran.
- restoreRecords();restoreCompleted();markSectors();staticSlate=null;
- if(mode==='title')previewChapter();
- else if(mode==='pause')previewSwitch();
- else if(mode==='win')refreshEnding();
+ if(event.persisted){staticSlate=null;syncDirectory()}
+});
+window.addEventListener('storage',event=>{
+ if(event.key===completedKey||event.key===recordKey)syncDirectory();
 });
 window.addEventListener('resize',queueResize);
 document.addEventListener('visibilitychange',()=>{
