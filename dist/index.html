@@ -1,20 +1,28 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111921"><meta name="description" content="BLACKGLASS: White Silt. An original stormbound first-person campaign slice.">
-<meta name="white-silt-build" content="v13">
+<meta name="white-silt-build" content="v15">
 <title>BLACKGLASS / White Silt</title><link rel="stylesheet" href="./screen.css"></head><body>
 <main id="world" aria-label="White Silt game"><div id="film"></div><div id="fall"></div></main>
 <section id="hud" aria-label="Mission status" hidden>
-<div id="frameStats" aria-label="Frame statistics" hidden></div>
-<div class="signals"><span>WHITE SILT</span><span id="phase"></span><span id="health" aria-live="polite"></span></div>
-<div id="task"><div id="objective"></div><div id="bearing"></div></div>
-<aside id="radio" aria-live="polite"></aside><i id="reticle"></i>
-<div id="ammo"></div><button id="menu" aria-label="Pause game">Ⅱ</button>
+<div class="readout">
+  <div id="task">
+    <span id="phase" role="img"></span><span id="objective" aria-live="polite" aria-atomic="true"></span><span id="bearing"></span>
+  </div>
+  <aside id="radio" role="status" aria-atomic="true"></aside>
+  <div id="frameStats" aria-label="Frame statistics" hidden></div>
+</div>
+<div id="vitals">
+  <div class="life"><span id="health" role="status" aria-live="polite" aria-atomic="true"></span><span class="gauge" aria-hidden="true"><i id="healthFill"></i></span></div>
+  <div id="ammo" role="group" aria-label="Ammunition"><span id="rounds"></span><span id="capacity">/08</span></div>
+</div>
+<i id="reticle" aria-hidden="true"></i><span id="impact" role="alert"></span>
+<button id="menu" aria-label="Pause game">Ⅱ</button>
 <button id="use" hidden></button>
 <div id="controls"><button id="stick" aria-label="Move"><i></i></button><button id="fire" aria-label="Fire or drag to aim"><i></i><span>FIRE</span></button></div>
 </section>
 <section id="cover" class="plate" aria-label="White Silt title">
-<div class="tag">BLACKGLASS <span>FIELD RECORD · 01 · V13</span></div>
+<div class="tag">BLACKGLASS <span>FIELD RECORD · 01 · V15</span></div>
 <h1>WHITE<br><em>SILT</em></h1>
 <p id="synopsis">The quarry alarms died in the storm. Reach the relay, restore the lift, and get the crew out.</p>
 <button id="start">BEGIN MISSION</button><output id="state" aria-live="polite">Preparing the scene…</output>

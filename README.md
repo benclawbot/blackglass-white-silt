@@ -2,7 +2,7 @@
 
 [![White Silt: the quarry approach at the opening of the game](docs/white-silt.jpg)](https://blackglass-white-silt.benclawbot.chatgpt.site/)
 
-[Play White Silt · private preview](https://blackglass-white-silt.benclawbot.chatgpt.site/) · [Run locally](#run-locally) · [Credits](#credits)
+[Play White Silt · owner-only preview](https://blackglass-white-silt.benclawbot.chatgpt.site/) · [Run locally](#run-locally) · [Credits](#credits)
 
 An original WebGL 2 first-person game prototype. A recovery crew is stranded in
 an abandoned winter quarry. Reconnect the basin relay, restore the shelter
@@ -35,7 +35,7 @@ Run the regression suite from the root with Node.js 24:
 node --test tests/*.mjs
 ```
 
-The suite covers mission progression, input, rendering budgets, scene details and audio. The banner shows the actual V13 title scene rendered with software OpenGL ES. Neither this render nor the tests measure phone performance.
+The suite covers mission progression, input, rendering budgets, scene details and audio. The banner shows the game’s title scene rendered with OpenGL ES. Neither this render nor the tests measure phone performance.
 
 ## Credits
 Three.js is bundled under the MIT License; see `dist/vendor/THREE-LICENSE.txt`.
@@ -128,3 +128,18 @@ wear and continuous glove contact. Foreground draw count is unchanged and
 mesh triangles drop from 22,622 to 11,496 at the matched pose. The mission,
 controls, animation timing, and quality settings are unchanged. This is
 fictional non-functional game artwork.
+
+## Checkpoint V14 — lighter character art
+
+The four characters now render at about 10.6k–11.9k triangles each,
+including contact, down from 15.8k–17.7k. Refined silhouettes and re-baked
+contact shading keep clothing readable close up. Same animation, touch
+controls, route and mission. No new third-party art.
+
+## Checkpoint V15 — mobile HUD
+
+Phase and distance share the objective line. Radio captions clear after a
+brief display; mission instructions remain readable. Health and ammo sit
+together away from the first-person model, and the higher-contrast
+crosshair keeps the same center. Existing touch controls and graphics
+settings remain; portrait, landscape and safe-area layouts are tested.

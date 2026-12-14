@@ -54,6 +54,37 @@ function lockLook(event){
  if(event?.pointerType==="touch" || event?.pointerType==="pen" || !canvasHost.requestPointerLock)return;
  try{const p=canvasHost.requestPointerLock();if(p?.catch)p.catch(()=>{})}catch{}
 }
+// Keep location and mission blockers legible when the navigation line settles.
+// The actual mission timer and inputs are never driven by UI transitions.
+let shownObjective='', announcedAt=0, shownPhase=-1, shownHealth=-1;
+function updateReadout(s, direction, impact, rounds, resetting){
+ if(shownPhase!==s.phase){
+  shownPhase=s.phase;
+  text('phase','0'+(s.phase+1));
+  $('phase').setAttribute('aria-label','Section '+(s.phase+1)+' of 3');
+ }
+ if(shownObjective!==s.objective || s.elapsed<announcedAt){
+  shownObjective=s.objective;
+  announcedAt=s.elapsed;
+  text('objective',s.objective);
+ }
+ const urgent=!!s.prompt || s.stage==='charge' || s.objective.includes(' · ');
+ $('task').classList.toggle('settled',!urgent && s.elapsed-announcedAt>=4);
+ text('bearing',direction);
+ text('radio',s.caption||'');
+ text('impact',impact);
+ const hp=Math.ceil(clamp(s.hp/s.maxHp,0,1)*100);
+ if(shownHealth!==hp){
+  shownHealth=hp;
+  text('health',hp+'%');
+  $('health').setAttribute('aria-label','Health '+hp+'%');
+  $('healthFill').style.transform='scaleX('+hp/100+')';
+  $('vitals').classList.toggle('critical',hp<=30);
+ }
+ text('rounds',resetting?'RESETTING':('0'+rounds));
+ $('rounds').classList.toggle('resetting',resetting);
+ $('capacity').hidden=resetting;
+}
 function begin(checkpoint=false,event){
  if(!ready)return;graphics.resetMeter();soundscape.start(true);renderBudget.reset();clearInput();mission.restart(checkpoint);
  const s=mission.state.spawn;player.x=s.x;player.z=s.z;player.heading=player.tilt=0;player.h=sceneWorld.ground(player.x,player.z)+1.54;
@@ -61,6 +92,8 @@ function begin(checkpoint=false,event){
  gait=lean=beat=followYaw=followPitch=dustStep=0;impactFrom=null;fx.reset();
  headYaw=player.heading;headPitch=player.tilt;mode='play';
  cast.reset();cover.hidden=end.hidden=true;hud.hidden=false;
+ shownObjective='';
+ updateReadout(mission.state,bearing(mission.state.target),'',energy,false);
  if(!mobile||event?.pointerType==="mouse")lockLook(event);
 }
 function slate(next){
@@ -190,15 +223,10 @@ function update(ts){
   cast.update(s.actors,dt,sceneWorld.ground,{x:player.x,z:player.z});
   soundscape.update(dt,player,s,cast);
   if(frame++%3===0){
-   text('phase','0'+(s.phase+1)+' / 03');
-   text('health','▮'.repeat(Math.ceil(s.hp/s.maxHp*6))+'▯'.repeat(6-Math.ceil(s.hp/s.maxHp*6)));
-   text('objective',s.objective);
-   text('bearing',bearing(s.target));
-   text('radio',harm>.22?((impactFrom?bearing(impactFrom).split(' ')[0]+'  ':'')+'IMPACT'):' '+(s.caption||''));
-   $('radio').classList.toggle('alert',harm>.22);
+   const impact=harm>.22?((impactFrom?bearing(impactFrom).split(' ')[0]+' ':'')+'IMPACT'):'';
+   updateReadout(s,bearing(s.target),impact,energy,reloading>0);
    $('use').hidden=!s.prompt;
    if(s.prompt)text('use',s.prompt+(mobile?'':' · E')+(s.progress>0&&s.progress<1?' '+Math.round(s.progress*100)+'%':''));
-   text('ammo',reloading>0?'RESETTING':('0'+energy+' / 08'));
    $('reticle').classList.toggle('hit',hitFlash>0);
   }
   if(s.screen)slate(s.screen);
