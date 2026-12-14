@@ -13,6 +13,7 @@ import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
 import * as realThree from '../dist/vendor/three.module.min.js';
 import {createMission} from '../dist/mission.js';
+import {sectorGrid as campaignGrid} from '../dist/campaign-mission.js';
 import {createCast} from '../dist/cast.js';
 import { makeViewProp } from "../dist/viewprop.js";
 import { createSetpiece } from "../dist/setpiece.js";
@@ -65,9 +66,10 @@ class Stub {
     measureText:s=>({width:10*s.length})},{get:(t,k)=>t[k]||(()=>{})});}
   setAttribute(k,v){this[k]=v;}
 }
-function run({touch=true,locked=true,width=390,height=844,quiet=false,hz=60,webgl=true,storage}={}){
+function run({touch=true,locked=true,width=390,height=844,quiet=false,hz=60,webgl=true,storage,chapter}={}){
   const document=new Stub('document'),window=new Stub('window'),nodes={};
   window.localStorage=storage;
+  if(chapter)window.location={href:"https://white-silt.invalid/?chapter="+encodeURIComponent(chapter),assign(){}};
   document.body=new Stub('body');
   for(const tag of html.match(/<[^>]*?\sid="[^"]+"[^>]*>/g)||[]){
     const id=tag.match(/\sid="([^"]+)"/)[1];const el=new Stub(id);el.hidden=/\shidden\b/.test(tag);nodes[id]=el;
@@ -369,4 +371,64 @@ test('camera gait follows ground movement, stops against a wall and obeys reduce
  const reduced=run({touch:true,width:390,height:844,hz:30,quiet:true});
  reduced.start();reduced.down('stick',1,50,720);reduced.drag(1,52,680);reduced.wait(.5);
  assert.ok(reduced.get().player.z<5);assert.equal(reduced.get().gait,0);assert.equal(reduced.get().lean,0);
+});
+
+test('ten sector missions can be completed by two distinct touch routes',()=>{
+  const {CAMPAIGN_LEVELS}=ownModules;
+  assert.equal(CAMPAIGN_LEVELS.length,10);
+  for(const plan of CAMPAIGN_LEVELS)for(const detour of [false,true]){
+    let alternateSegments=0;
+    const grid=campaignGrid(plan), app=run({chapter:plan.id,hz:32,quiet:true});
+    app.start();
+    const from=()=>grid.cell(app.get().player.x,app.get().player.z);
+    function route(wanted, allow){
+      const a=from(), queue=[a], prev=new Map([[a.join(),null]]);
+      for(let q=0;q<queue.length;q++){
+        const [r,c]=queue[q];
+        if(r===wanted.r&&c===wanted.c){
+          for(let t=prev.get([r,c].join()), out=[[r,c]];;t=prev.get(t.join())){
+            if(t===null)return out.reverse().slice(1);
+            out.push(t);
+          }
+        }
+        for(const [dr,dc] of [[1,0],[0,1],[-1,0],[0,-1]]){
+          const u=r+dr,v=c+dc,k=[u,v].join();
+          if(grid.walkable(u,v)&&!prev.has(k)&&(!allow||allow(u,v))){prev.set(k,[r,c]);queue.push([u,v]);}
+        }
+      }
+      return null;
+    }
+    const walkTo=([r,c])=>{
+      const goal=grid.point(r,c);
+      const p=app.get().player, dx=goal.x-p.x,dz=goal.z-p.z;
+      const x=Math.abs(dx)>.3?Math.sign(dx):0,z=Math.abs(dz)>.3?Math.sign(dz):0;
+      const a=p.heading,h=x*Math.cos(a)-z*Math.sin(a),v=x*Math.sin(a)+z*Math.cos(a);
+      app.down('stick',12,68,722);app.drag(12,68+h*52,722+v*52);
+      for(let limit=0;limit<55 && app.get().mode!=='win' && Math.hypot(p.x-goal.x,p.z-goal.z)>.28;limit++)app.step();
+      app.up(12);assert.ok(app.get().mode==='win'||Math.hypot(p.x-goal.x,p.z-goal.z)<.42,plan.id+': route cell '+r+','+c);
+    };
+    const through=(wanted,alternating)=>{
+      let path=route(wanted);
+      assert(path,plan.id+' must have a path');
+      if(detour&&alternating){
+        const midpoint=path[Math.floor(path.length/2)];
+        const alternative=midpoint&&route(wanted,(r,c)=>r!==midpoint[0]||c!==midpoint[1]);
+        if(alternative){path=alternative;alternateSegments++;}
+      }
+      path.forEach(walkTo);
+      app.step(4);
+    };
+    for(const [i,m] of plan.objectives.entries()){
+      through(grid.locate(m.symbol??String(i+1)),i%2===0);
+      assert.equal(app.$('use').hidden,false,plan.id+' interaction');
+      app.down('use',28,195,600);
+      app.wait(1.06);app.up(28);
+      assert.equal(app.get().mission.state.cleared,i+1,plan.id+' completed objective');
+    }
+    through(grid.locate('X'),true);
+    assert.equal(app.get().mode,'win',plan.id+' ending');
+    if(detour)assert.ok(alternateSegments>=2,plan.id+': at least two traversed alternate segments');
+    app.click('retry');
+    assert.equal(app.get().mission.state.cleared,0);
+  }
 });

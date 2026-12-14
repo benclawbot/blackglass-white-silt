@@ -198,3 +198,10 @@
 #load::-webkit-progress-bar{background:transparent}
 #load::-webkit-progress-value{background:var(--fire)}
 #load::-moz-progress-bar{background:var(--fire)}
+
+/* The sector directory stays in ordinary document flow in both orientations. */
+.chapterRow{display:flex;align-items:center;gap:8px;min-width:0;width:min(100%,390px)}
+.chapterRow label{font:800 .71rem Arial;color:#f4dec1}
+.chapterRow select{min-width:0;flex:1;min-height:48px;padding:0 8px;color:#fff1da;background:#141e24;border:1px solid #887365;border-radius:3px}
+.plate .chapterRow button{min-width:0;min-height:48px;padding:0 12px}
+#chapterBadge{color:#f7b385;font-size:.73rem;font-weight:850;letter-spacing:.075em}

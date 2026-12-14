@@ -2,6 +2,9 @@ import * as T from './vendor/three.module.min.js';
 import { buildWorld } from './world.js';
 import { createCast } from './cast.js';
 import { createMission } from './mission.js';
+import { CAMPAIGN_LEVELS } from './campaign-levels.js';
+import { buildCampaignWorld } from './campaign-world.js';
+import { createCampaignMission } from './campaign-mission.js';
 import { makeViewProp } from './viewprop.js';
 import { createSetpiece } from './setpiece.js';
 import { installCinema } from './cinema.js';
@@ -15,6 +18,33 @@ import { createRenderBudget } from './render-budget.js';
 import { createMobileEdges, createEdgeBudget } from './mobile-edges.js';
 import { createSceneLoad } from './scene-load.js';
 const $=id=>document.getElementById(id);
+const chapterKey=(()=>{
+ try{return new URL(window.location.href).searchParams.get('chapter')||''}catch{return ''}
+})();
+const chapterIndex=CAMPAIGN_LEVELS.findIndex(level=>level.id===chapterKey);
+const chapter=CAMPAIGN_LEVELS[chapterIndex]||null;
+function openChapter(id){
+ if(!window.location?.href)return;
+ const page=new URL(window.location.href);
+ if(CAMPAIGN_LEVELS.some(level=>level.id===id))page.searchParams.set('chapter',id);
+ else page.searchParams.delete('chapter');
+ page.hash='';
+ window.location.assign(page.href);
+}
+for(const [i,level] of CAMPAIGN_LEVELS.entries()){
+ const row=document.createElement('option');
+ row.value=level.id;row.textContent=(i+1)+'. '+level.title;
+ $('chapterSelect').append(row);
+}
+$('chapterSelect').value=chapter?.id||'';
+$('chapterGo').addEventListener('click',()=>openChapter($('chapterSelect').value));
+$('campaignNext').addEventListener('click',()=>openChapter(CAMPAIGN_LEVELS[chapterIndex+1]?.id));
+$('campaignMenu').addEventListener('click',()=>openChapter(''));
+if(chapter){
+ $('synopsis').textContent=chapter.brief;
+ $('chapterBadge').hidden=false;
+ $('chapterBadge').textContent='RECOVERY · '+String(chapterIndex+1).padStart(2,'0')+' / 10 · '+chapter.title;
+}
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const canvasHost=$('world'), hud=$('hud'), cover=$('cover'), end=$('end');
 const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
@@ -87,7 +117,7 @@ function updateReadout(s, direction, impact, rounds, resetting){
  if(shownPhase!==s.phase){
   shownPhase=s.phase;
   text('phase','0'+(s.phase+1));
-  $('phase').setAttribute('aria-label','Section '+(s.phase+1)+' of 3');
+  $('phase').setAttribute('aria-label','Section '+(s.phase+1)+' of '+(s.phaseCount??3));
  }
  if(shownObjective!==s.objective || s.elapsed<announcedAt){
   shownObjective=s.objective;
@@ -113,7 +143,7 @@ function updateReadout(s, direction, impact, rounds, resetting){
 }
 function begin(checkpoint=false,event){
  if(!ready)return;graphics.resetMeter();soundscape.start(true);renderBudget.reset();clearInput();mission.restart(checkpoint);
- const s=mission.state.spawn;player.x=s.x;player.z=s.z;player.heading=player.tilt=0;player.h=sceneWorld.ground(player.x,player.z)+1.54;
+ const s=mission.state.spawn;player.x=s.x;player.z=s.z;player.heading=s.heading??0;player.tilt=0;player.h=sceneWorld.ground(player.x,player.z)+1.54;
  energy=8;cooldown=reloading=kicked=hitFlash=harm=0;
  gait=lean=beat=followYaw=followPitch=dustStep=0;impactFrom=null;fx.reset();
  headYaw=player.heading;headPitch=player.tilt;mode='play';
@@ -130,10 +160,12 @@ function slate(next){
  end.append($('visuals'));
  cover.hidden=true;end.hidden=false;
  const c=mission.state;
- text('endTitle',next==='pause'?'PAUSED':next==='win'?'LIFT AWAY':'SIGNAL LOST');
- text('endSummary',next==='pause'?'The run is held.':next==='win'?'The last crew is clear of the basin.':'Retry from the last completed section.');
+ text('endTitle',next==='pause'?'PAUSED':next==='win'?(chapter?'SECTOR CLEAR':'LIFT AWAY'):'SIGNAL LOST');
+ text('endSummary',next==='pause'?'The run is held.':next==='win'?(chapter?(chapter.ending||(chapterIndex===CAMPAIGN_LEVELS.length-1?'The final beacon is lit. The quarry crew is clear.':'All stations complete. The route is open to the next sector.')):'The last crew is clear of the basin.'):'Retry from the last completed section.');
  text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':'RETRY CHECKPOINT');
  $('reset').hidden=next==='win';
+ $('campaignNext').hidden=!(chapter&&next==='win'&&chapterIndex+1<CAMPAIGN_LEVELS.length);
+ $('campaignMenu').hidden=!chapter;
 }
 function resume(event){if(mode==='pause'){graphics.resetMeter();mode='play';hud.hidden=false;end.hidden=true;soundscape.start();if(!mobile||event?.pointerType==="mouse")lockLook(event)}}
 function path(x,z,r=.24){
@@ -205,10 +237,10 @@ function bearing(target){
  return (Math.abs(a)<.45?'↑':Math.abs(a)>2.7?'↓':a<0?'→':'←')+' '+Math.ceil(n)+' m';
 }
 function draw(dt,edges=false){
- sceneWorld.update?.(dt,time);
+ sceneWorld.update?.(dt,time,mission.state);
  setpiece.update(dt,time,mission.state);
  cinema.update(dt,time,player,mission.state,quiet);
- if(mode==='title'){camera.position.set(-.45,sceneWorld.ground(-.45,6)+1.67,6);camera.rotation.set(.012,-.068,0,'YXZ')}
+ if(mode==='title'){camera.position.set(-.45,sceneWorld.ground(-.45,6)+1.67,6);camera.rotation.set(.012,chapter?(mission.state.spawn.heading??0):-.068,0,'YXZ')}
  else alignCamera();
  camera.updateMatrixWorld();camera.getWorldDirection(cameraDirection);
  water.update(camera,time,quiet,mobile);
@@ -320,9 +352,14 @@ try{
   if(edgeBudget)mobileEdges=createMobileEdges(T,renderer);
   if(!mobileEdges)edgeBudget=null;
  }
- sceneWorld=buildWorld(T,scene,renderer,startup.manager);
+ sceneWorld=chapter?buildCampaignWorld(T,scene,chapter,startup.manager):buildWorld(T,scene,renderer,startup.manager);
  fx=createEffects(T,scene,sceneWorld,{quiet,mobile,light:fxLight});
- cast=createCast(T,scene);mission=createMission(sceneWorld.open);mission.restart(false);setpiece=createSetpiece(T,scene,sceneWorld);cinema=installCinema(T,scene,renderer,sceneWorld);water=installWater(T,scene,renderer,sceneWorld);
+ cast=createCast(T,scene);
+ mission=chapter?createCampaignMission(chapter):createMission(sceneWorld.open);
+ mission.restart(false);
+ setpiece=chapter?{update(){}}:createSetpiece(T,scene,sceneWorld);
+ cinema=chapter?{update(){}}:installCinema(T,scene,renderer,sceneWorld);
+ water=chapter?{update(){}}:installWater(T,scene,renderer,sceneWorld);
  prop=makeViewProp(T,viewScene);cinema.bindForeground?.(prop,camera);
  graphics.start(renderer,cinema);
  startup.prepared({
@@ -337,7 +374,7 @@ try{
    ready=true;
    requestAnimationFrame(update);
   },
-  detail:()=>installScans(T,scene,sceneWorld).catch(()=>{})
+  detail:()=>{if(!chapter)void installScans(T,scene,sceneWorld).catch(()=>{})}
  });
 }catch(err){
  startup.fail(renderer?'Scene unavailable. Reload to retry.':'This preview needs a browser with WebGL 2 enabled.');

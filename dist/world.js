@@ -11,12 +11,17 @@ export function buildWorld(T, scene, renderer, terrainManager) {
   const soft=(l,h,v)=>{const t=clamp((v-l)/(h-l));return t*t*(3-2*t)};
   const envelope=(z,a,b)=>soft(a-2,a,z)*(1-soft(b,b+2,z));
   const field=(x,z)=>sin(x*1.37+z*.55)*.37+cos(z*1.16-x*.61)*.39+sin(4*x+z*2.49)*.14+sin(z*6.7-x*2.34)*.1;
-  // Broad banks pinch and flare around the extraction buildings, but retain
-  // a continuous traversable strip even if the player deviates from the line.
+  // Two real side yards branch off the old tramway. The ramps are graded
+  // into the same mesh as the road, so the alternate paths work both ways.
+  const west=z=>soft(-48,-43,z)*(1-soft(-25,-20,z));
+  const east=z=>soft(-69,-65,z)*(1-soft(-55,-51,z));
   function width(s,z) {
     const curve = 1.17*sin(.198*z+.8*s)+.7*cos(.45*z-.13*s)+.48*s*sin(.1*z+.24);
     const w = clamp(4.42+curve,3.22,6.3);
-    return s===1 ? w+(6.48-w)*envelope(z,-44,-36) : w;
+    const throat=max(envelope(z,-28,-22),envelope(z,-57,-49),envelope(z,-72,-67));
+    const old=s===1 ? w+(6.48-w)*envelope(z,-44,-36) : w;
+    const bank=max(old,w+(6.68-w)*throat);
+    return s<0 ? bank+(10.32-bank)*west(z) : bank+(8.49-bank)*east(z);
   }
   function bed(z) {
     return .3*sin(.131*z-1.1)+.16*cos(.323*z)+.004*z-.65*soft(4,20,-z)+.6*soft(48,72,-z);
@@ -25,14 +30,14 @@ export function buildWorld(T, scene, renderer, terrainManager) {
   // behind the silos while the high exposed slate face comes close to the
   // wash on its west side. All cuts are beyond the old walkable surface.
   function cliffToe(s,z) {
-    return 14.2+1.66*sin(.156*z+2.62*s)+1.04*cos(.267*z+s)
+    return 14.2+(s<0?3.22*west(z):0)+1.66*sin(.156*z+2.62*s)+1.04*cos(.267*z+s)
       +.78*field(z*.43,s*1.7)+ (s>0?5.6*envelope(z,-19,2):0);
   }
   function bench(x,z,old) {
     const a=abs(x),s=Math.sign(x),rear=max(z-11,-z-76);
     if(a<=8 && rear<=0)return old;
     const f=field(x*.36,z*.29),j=field(x*1.12,z*.87);
-    const toe=cliffToe(s,z),grade=soft(8,toe,a);
+    const toe=cliffToe(s,z),grade=soft(max(8,width(s,z)+.1),toe,a);
     const near=a-toe+.15*j;
     const spur=s<0 ? 5.28*soft(10,24,-z)*(1-soft(45,59,-z))
                    : 3.37*soft(31,49,-z)*(1-soft(66,78,-z));
@@ -70,12 +75,25 @@ export function buildWorld(T, scene, renderer, terrainManager) {
     const shelf=soft(.15,1.18,dx)*(1-soft(1.25,3.21,dx))*(.45+.56*m);
     return bench(x,z,valley+mound+end+scar+shelf);
   }
+  // The cast and the walk collision query use the same solid portal cheeks.
+  // [inner edge, outer edge, centre z]; darker trim is non-structural.
+  const entranceWalls=[[-3.08,-5.95,-23],[3.08,5.95,-23],[3.08,5.95,-26.75],
+    [-3.08,-6.4,-52],[3.08,6.4,-52],[-2.92,-6.4,-68.5],[2.92,6.4,-68.5]];
   function open(x,z) {
     if(!Number.isFinite(x+z)||z>9.6||z< -73.8||abs(x)>width(x<0?-1:1,z)-.25)return false;
     if(x>3.19 && ((z> -37.46 && z< -36.5)||(z> -43.56 && z< -42.58)))return false;
     if(x>5.55 && z>=-43.15 && z<=-36.85)return false;
+    if(x< -3.1 && x> -6.5 && z< -28.75 && z> -39.25)return false;
+    if(x>3.2 && x<4.54 && z< -58.3 && z> -62.85)return false;
+    if(x>7.77 && z< -54.79 && z> -66.36)return false;
+    if(x< -9.86 && z< -28.79 && z> -39.21)return false;
+    if(abs(x)>2.81)for(let i=0;i<entranceWalls.length;i++){
+      const wall=entranceWalls[i];
+      if(abs(z-wall[2])<.24 && x>min(wall[0],wall[1])-.1 && x<max(wall[0],wall[1])+.1)return false;
+    }
     return true;
   }
+  open.entranceWalls=entranceWalls;
   const world=new T.Group();world.name='White Silt / the wash';scene.add(world);
   const load=new T.TextureLoader(terrainManager);
   function texture(name,color=true,repeat=1) {
@@ -286,7 +304,7 @@ export function buildWorld(T, scene, renderer, terrainManager) {
   lamp(-width(-1,-25),ground(0,-25)+2.2,-25,.58);
   lamp(3.81,ground(0,-40)+2.85,-40,.24);
   lamp( width(1,-54),ground(0,-54)+2.15,-54,.65);
-  lamp(-3.5,ground(0,-65)+2.48,-65,.95);
+  lamp(-width(-1,-65),ground(0,-65)+2.48,-65,.95);
   const positions=[],uvs=[],colors=[],index=[];
   // Keep the old grid exactly on the route. Reinvest the far strips in
   // crest lines and in the industrial skyline instead of invisible flats.
@@ -296,7 +314,10 @@ export function buildWorld(T, scene, renderer, terrainManager) {
     const z=row<8?17+(8-row)*2.48:17-(row-8)*.535;
     for(let j=0;j<stride;j++){
       const i=j-(stride-1)/2,s=Math.sign(i),a=abs(i);
-      const x=s*(a<=34?a*.235:cliffToe(s,z)+cuts[a-35]);
+      // Redistribute columns locally under the works. Maintain the original
+      // grid density at the centre and another metre beyond each walking lane.
+      const extent=s<0 ? 2.46*west(z) : .86*east(z);
+      const x=s*(a<=34?a*.235+extent*soft(15,34,a):cliffToe(s,z)+cuts[a-35]);
       const y=ground(x,z),w=width(x<0?-1:1,z),r=abs(x)-w;
       const t=abs(x-.39*sin(z*.18)-.19*cos(z*.26));
       const fan=soft(.94,2.27,abs(x)+.55*field(x*.59,z*.33))*(1-soft(-1.96,.14,r));
@@ -313,7 +334,10 @@ export function buildWorld(T, scene, renderer, terrainManager) {
       const drift=soft(.38,1.53,t)*(1-soft(2.73,4.05,t));
       const lee=.85*sin(z*.29+.53*x)+.46*cos(.41*z-.22*x)+.48*field(.83*x,.57*z);
       const wind=drift*(.126*soft(-.15,.98,s*lee)-.047*soft(.21,1.26,-s*lee));
-      positions.push(x,y,z); colors.push(clamp(crust+wind),clamp(shadow,.13),warmth);
+      const walkway=x<0 ? west(z)*(1-soft(.9,1.52,abs(x+8.18)))
+                        : east(z)*(1-soft(.76,1.54,abs(x-5.89)));
+      positions.push(x,y,z);
+      colors.push(clamp(crust+wind-.31*walkway),clamp(shadow-.08*walkway,.13),warmth);
       // Project uphill on both sides. Adding +y to X on the left used to
       // cancel the U gradient on steep faces, drawing long vertical streaks.
       const bankHeight=max(0,y-bed(z)-.13);
@@ -751,6 +775,218 @@ export function buildWorld(T, scene, renderer, terrainManager) {
     tube(x,z,y+h,y+h+.26,r*.88,tar);
     tube(x,z,y+h+.25,y+h+.36,r*1.31,iron);
   }
+  // Station furniture is baked into the existing stone, steel and lamp
+  // batches. One printed atlas serves both exits and all route markers.
+  const signs=[],panes=[];
+  function sign(x,y,z,w,label,arrow) {
+    w*=.82; const h=w*.185;
+    girder(tar,x,y,z,w+.072,h+.063,.082);
+    signs.push({x,y,z,w,h,label,arrow});
+  }
+  // Recessed sliding doors at the transfer houses. The wide central arch
+  // remains walkable; the shadow at each wing is backed by real geometry.
+  for(const [inner,outer,z] of entranceWalls){
+    const x=(inner+outer)*.5, grade=ground(0,z), span=abs(outer-inner);
+    const paint=z===-23||z===-26.75?0x365564:z===-52?0x97543b:0x746952;
+    box(concrete,0x858078,x,grade+1.105,z,span,3.29,.28);
+    girder(paint,x,grade+1.34,z,span-.18,2.41,.309);
+    girder(iron,x,grade+.095,z,span,.34,.375);
+    for(const side of [-1,1]){
+      girder(tar,x+side*(span*.5-.067),grade+1.27,z,.134,3.13,.42);
+      girder(iron,x+side*.53,grade+1.32,z,.066,2.48,.354);
+    }
+    girder(oxide,x,grade+2.68,z,span+.035,.16,.445);
+    girder(0xd4dada,x,grade+2.79,z,span+.044,.07,.453);
+    girder(0xd8b766,x,grade+.83,z,span-.21,.118,.361);
+    girder(iron,x,grade+2.37,z+.206,1.33,.15,.25);
+    box(lit,z===-52?0xf6c485:0xc2d3dc,x,grade+2.317,z+.246,1.21,.072,.215);
+    settle(x,z,span*.84,1.2,.79);
+  }
+  // Offset pipes and a pair of enamel route blades above each junction.
+  for(const z of [-23,-52]){
+    const deck=ground(0,z)+2.76;
+    girder(iron,0,deck,z,6.38,.26,.38);
+    girder(oxide,0,deck+.179,z,6.4,.1,.49);
+    for(const s of [-1,1])beam(V(3.11*s,deck-.5,z),V(2.37*s,deck,z),.167);
+    if(z===-23){
+      beam(V(-4,deck+.41,z),V(4,deck+.41,z),.143,steel,0x7e6d59,barrel);
+      sign(-1.06,deck+.03,z+.285,2.44,'WEST WORKS','left');
+      sign(.97,deck+.03,z+.285,2.16,'PUMPS','up');
+    }else if(z===-52){
+      edgeRail(V(-4,deck+.22,z),V(4,deck+.22,z),5);
+      sign(-.96,deck+.03,z+.285,2.18,'LIFT','up');
+      sign(1.055,deck+.03,z+.285,2.45,'FREIGHT BAY','right');
+    }
+  }
+
+  // The west works: a bank of air washers with two intake hoods. The
+  // covered drain walk wraps all the way round to the warm breaker bay.
+  {
+    const x=-4.8,z=-34,y=ground(x,z);
+    box(concrete,0xa99785,x,y+.865,z,3.18,2.53,10.22);
+    girder(0x3f5559,x,y+2.028,z,3.13,2.14,10.25);
+    girder(0x35383b,x,y+3.15,z,3.58,.206,10.67);
+    girder(0xc8cdd3,x,y+3.28,z,3.55,.092,10.53);
+    for(const d of [-1,1]){
+      const face=z+5.16*d;
+      girder(tar,x,y+1.64,face,2.48,1.8,.061);
+      for(let i=0;i<7;i++)girder(0x717872,x,y+.947+i*.225,face+.052*d,2.45,.117,.127,-.18*d);
+      girder(oxide,x,y+.54,face,2.9,.116,.14);
+      const axis=z+2.48*d;
+      tube(x,axis,y+3.15,y+4.48,1.19,0x687370);
+      tube(x,axis,y+4.43,y+4.62,1.25,iron);
+      tube(x,axis,y+4.59,y+4.69,1.21,0xb4c0cb);
+      settle(x,axis,2.79,4.33,.95);
+    }
+    // Capped steel runs hug the inside wall. A break in the corrugated
+    // rain screen lets daylight through the middle of the covered walk.
+    for(const u of [-6.416,-3.184]){
+      for(const h of [.52,1.65]){
+        beam(V(u,y+h,z-5),V(u,y+h,z+5),.074,steel,h<1?iron:oxide,barrel);
+      }
+      for(const k of [-4.9,-2.45,0,2.45,4.9]){
+        girder(0x655f51,u,y+1.36,z+k,.141,3.35,.132);
+      }
+    }
+    for(const k of [-1,1]){
+      girder(0x464e53,-8.21,y+2.99,z+2.98*k,4.18,.125,4.22);
+      girder(0xb5c3c9,-8.21,y+3.088,z+2.98*k,4.13,.088,4.1);
+      settle(-8.2,z+2.98*k,3.26,3.39,.52);
+    }
+    girder(iron,-10.012,y+2.87,z,.18,.32,10.41);
+    for(const k of [-5,-2.5,0,2.5,5]){
+      girder(iron,-10.012,y+1.2,z+k,.175,3.52,.175);
+      girder(oxide,-8.18,y+2.84,z+k,3.89,.205,.159);
+      beam(V(-10,y+2.2,z+k),V(-9.18,y+2.85,z+k),.135);
+      girder(tar,-8.15,y+2.7,z+k,1.52,.113,.204);
+      box(lit,k===0?0xe79b5f:0xc4dbe8,-8.15,y+2.641,z+k,1.38,.073,.15);
+    }
+    sign(-8.13,y+2.681,-28.867,2.7,'WEST WORKS','up');
+    sign(-8.13,y+2.672,-38.86,2.61,'PUMPS','right');
+    // Frost-crusted service face: louvres between the deep ribs and a
+    // raised stamped frame repeated under the hoods on each side.
+    for(const u of [-6.429,-3.171])for(let i=0;i<4;i++){
+      const t=z-3.675+2.45*i;
+      girder(iron,u,y+2.19,t,.073,.77,1.99);
+      for(const h of [2.01,2.23,2.45])girder(0x666d67,u,y+h,t,.123,.092,1.86);
+      girder(0xb4a176,u,y+1.02,t,.061,.139,2.32);
+    }
+  }
+
+  // East freight apron. A narrow, strapped freight pod divides a short
+  // open crossing from the window-lit crane shed, both leading to the cage.
+  {
+    const z=-60.575, y=ground(3.87,z), sky=3.095;
+    girder(0x884e36,3.87,y+.74,z,1.18,2.02,4.36);
+    for(const u of [3.292,4.448]){
+      for(let k=-6;k<=6;k++)girder(k%5?0x9b6145:0x6e493a,u,y+.84,z+.328*k,.125,1.68,.083);
+    }
+    for(const k of [-2.135,-.886,.886,2.135]){
+      girder(iron,3.87,y+.773,z+k,1.305,2.074,.1);
+    }
+    girder(0x444646,3.87,y+1.779,z,1.36,.127,4.51);
+    girder(0xc7c7c2,3.84,y+1.865,z,1.246,.087,4.47);
+    settle(3.87,z,1.46,3.56,.96);
+    // Freight bay wall and high transom. The roof has two windows missing;
+    // the strips of sky break up the silhouette without transparent surfaces.
+    box(concrete,0x8c8272,8.64,.53,z,1.06,3.89,11.54);
+    girder(iron,8.236,2.62,z,.38,1.05,11.54);
+    for(let i=0;i<5;i++){
+      const t=z+2.26*(i-2);
+      girder(tar,8.017,1.78,t,.174,1.22,2.11);
+      for(const p of [-.467,.467]){
+        panes.push({z:t+p,kind:((i===0||i===3)?2:0)+(p<0?0:1)});
+        girder(iron,7.895,1.78,t+p,.083,.057,.883);
+      }
+      girder(iron,7.904,1.248,t,.191,.073,2.12);
+      girder(0xa1a099,7.88,1.287,t,.192,.031,2.07);
+      girder(oxide,7.974,.107,t,.197,.147,2.34);
+      if(i!==1 && i!==3)girder(0x555b5d,6.024,sky+.32,t,4.37,.129,2.28,0,0,-.11);
+    }
+    for(let i=0;i<6;i++){
+      const t=z+2.26*(i-2.5);
+      girder(iron,8.016,.89,t,.22,4.38,.21);
+      beam(V(8.11,sky+.07,t),V(3.75,sky+.55,t),.162,steel,oxide);
+      beam(V(8.04,sky-.9,t),V(6.69,sky+.204,t),.134,steel,iron);
+    }
+    girder(0xb47536,3.76,sky+.324,z,.234,.65,11.87);
+    girder(iron,3.76,sky+.666,z,.362,.096,11.92);
+    for(const t of [z-5.65,z+5.65]){
+      girder(iron,6.02,sky+.034,t,4.58,.376,.21);
+      box(lit,0xffd397,6.03,sky-.18,t,1.26,.065,.16);
+    }
+    sign(5.99,sky+.026,z+5.84,2.84,'FREIGHT BAY','up');
+    sign(5.99,sky+.026,z-5.44,2.63,'LIFT','left');
+    // Bridge crane and idle travelling carriage meet both walls without
+    // a pillar inside either walkable lane.
+    girder(oxide,1.1,sky+.256,z,13.92,.54,.484);
+    girder(iron,1.1,sky+.527,z,14.04,.105,.59);
+    girder(iron,-5.79,sky*.5-.55,z,.346,sky+1.74,.46);
+    girder(0xbb8442,2.14,sky+.018,z,1.57,.638,.998);
+    for(const u of [1.61,2.67])girder(tar,u,sky-.364,z,.169,.228,.91);
+    beam(V(-5.76,sky-1,z),V(-4.24,sky+.13,z),.246,steel,iron);
+    settle(6.19,z,2.96,6.34,.4);
+  }
+
+  function printWayfinding(){
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=512;
+    const q=canvas.getContext('2d');if(!q?.fillText)return;
+    const p=[],uv=[],idx=[];
+    for(const [i,{x,y,z,w,h,label,arrow}] of signs.entries()){
+      const y0=i*56, left=arrow!=='right';
+      q.fillStyle='#1c2529';q.fillRect(0,y0,512,56);
+      q.fillStyle='#f3ead3';q.textAlign='center';q.textBaseline='middle';
+      q.font='bold 47px DejaVu Sans, sans-serif';q.fillText(label,left?297:215,y0+30,384);
+      const cx=left?48:464;
+      q.fillStyle='#e3a951';q.fillRect(cx-39,y0+2,78,52);
+      q.save();q.translate(cx,y0+28);
+      q.rotate(arrow==='up'?0:arrow==='left'?-Math.PI*.5:Math.PI*.5);
+      q.fillStyle='#182429';q.beginPath();
+      for(const [u,v] of [[0,-22],[25,1],[15,7],[6,-2],[6,22],[-6,22],[-6,-2],[-15,7],[-25,1]])q.lineTo(u,v);
+      q.fill();q.restore();
+      q.fillStyle='#806a5155';
+      for(let j=0;j<177;j++)q.fillRect((j*263+i)%512,y0+(j*j+j*5)%55,2+j%8,.4+j%2);
+      const a=p.length/3;
+      for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]]){
+        p.push(x+(u-.5)*w,y+(v-.5)*h,z+.044);
+        uv.push(u,1-(y0+55-v*54)/512);
+      }
+      idx.push(a,a+1,a+2,a,a+2,a+3);
+    }
+    // Four frosted panes share the spare strip beneath the printed signs.
+    // Backlights are baked; no new lights or blend layers for the crane bay.
+    for(let f=0;f<4;f++){
+      const x=f*128;
+      q.fillStyle=['#45515b','#5a6770','#a66a3e','#975635'][f];q.fillRect(x,448,128,64);
+      for(let k=0;k<25;k++){
+        q.fillStyle=f<2?'#b9c7d70d':'#ffcf780e';
+        q.fillRect(x+k,448+k*.51,128-2*k,64-k*1.44);
+      }
+      q.fillStyle=f<2?'#24303870':'#44201172';
+      for(let k=0;k<56;k++)q.fillRect(x+18+(f%2?55-k:k),452+k,10,1);
+      for(let k=0;k<365;k++){
+        q.fillStyle=k%2?'#261f193d':'#c5cecd24';
+        q.fillRect(x+((k*73+11*f)%125),448+((k*k+23*f)%52),1+k%3,1+k%11);
+      }
+      q.fillStyle='#242a2bc0';
+      for(const off of [42,84])q.fillRect(x+off,448,3,64);
+    }
+    for(const {z,kind} of panes){
+      const a=p.length/3;
+      for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]]){
+        p.push(7.913,1.78+(v-.5)*.948,z+(u-.5)*.859);
+        uv.push((kind*128+2+124*u)/512,(2+v*60)/512);
+      }
+      idx.push(a,a+1,a+2,a,a+2,a+3);
+    }
+    const geom=new T.BufferGeometry();geom.setIndex(idx);
+    geom.setAttribute('position',new T.Float32BufferAttribute(p,3));
+    geom.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=2;
+    const boards=new T.Mesh(geom,new T.MeshBasicMaterial({map,toneMapped:false}));
+    boards.name='Route blades • works and freight';world.add(boards);
+  }
+  printWayfinding();
   // The scale house is offset to the west to clear the feed gallery.
   gantry(-9.84,-19,7.41,4.98,4.34);
   box(concrete,0x978472,-10.16,9.05,-19.22,4.92,3.31,4.46);
@@ -1065,7 +1301,7 @@ export function buildWorld(T, scene, renderer, terrainManager) {
       settle(x,z,r*8,r*7,.88);
       settle(x+.5,z+.74,r*2.1,1.83,.53,.54);
     }
-    for(const [x,z,h,r,t,f] of [[5.3,-1.4,7.5,.208,-1.34],[-5.7,-2.6,8.9,.22,.39],[-6,-8,3.51,.23,1.28,true],[4.84,-5.8,2.42,.17,-.39,true],[7.11,-13,11.1,.28,-1.83],[-5.98,-24,7.27,.23,-.41],[4.8,-31.5,9.1,.25,1.4],[-6.4,-33,6.03,.19,.93,true],[-6.6,-43,8.62,.17,.74],[6.13,-57,9.34,.21,-.7]]) snag(x,z,h,r,t,f);
+    for(const [x,z,h,r,t,f] of [[5.3,-1.4,7.5,.208,-1.34],[-5.7,-2.6,8.9,.22,.39],[-6,-8,3.51,.23,1.28,true],[4.84,-5.8,2.42,.17,-.39,true],[7.11,-13,11.1,.28,-1.83],[-12.28,-24,7.27,.23,-.41],[4.8,-31.5,9.1,.25,1.4],[-13.08,-33,6.03,.19,.93,true],[-12.82,-43,8.62,.17,.74],[10.38,-57,9.34,.21,-.7]]) snag(x,z,h,r,t,f);
 
     for(let i=0;i<66;i++){
       const z=rand(-82,7),s=rnd()>.5?1:-1,x=s*(width(s,z)+rand(1.72,8.91));

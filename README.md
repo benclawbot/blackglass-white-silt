@@ -173,3 +173,25 @@ finger drag turns the view. The range is 0.6×–1.6× in 0.1× steps; 1.0×
 keeps the original response. This setting stays in the current browser,
 separate from graphics preferences. If saving is blocked, it still works
 until reload. Mouse, pen, movement speed and mission flow are unchanged.
+
+## Checkpoint V19 — Ten branching sectors
+
+The level selector adds ten original, connected industrial layouts. Each has
+three local recovery or infrastructure tasks and its own exit and concluding
+dispatch. Route choices reconnect around the middle of the map instead of
+forcing one corridor. The next sector opens from the completion screen; you
+can also select any sector from the title screen. Choose a level and press
+**Load**, then **Begin Mission**.
+
+Dead Air · Flood Mark · Kiln Row · Glass Works · Last Freight · Spin Down ·
+Black Ice · Missing Names · Cage Nine · First Light.
+
+The ten sectors focus on exploration and objectives, not new combat encounters.
+**Original Field Record** remains available separately. On touch, use the left
+stick to walk, drag to look, and hold the contextual button near each station.
+The original record adds two optional detours. Its character entrances are
+staged behind visible scene geometry to avoid abruptly appearing in frame.
+
+The route tests exercise each complete sector twice with simulated touch
+input, once taking alternate branches. They do not measure physical-device
+FPS, heat or battery use.

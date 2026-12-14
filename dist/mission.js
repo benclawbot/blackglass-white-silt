@@ -30,41 +30,66 @@ export function createMission(open = null) {
     s.caption = line;
     radioTime = seconds;
   }
-  // Plan each entrance once at the story cue, never per frame. Sample the
-  // actual shoulders of this wash, keeping a clear walk into the central strip.
-  // The long side of the pump house is open; only the two end walls hide a suit.
-  function entrances(p, direction, crowded) {
-    const heading = Number.isFinite(p.heading) ? p.heading : 0;
-    const sx = Math.sin(heading), cz = Math.cos(heading), slots = [];
-    for (let depth=crowded ? 6.25 : 1.00; depth<=17.5; depth+=0.75) {
-      const z = p.z + depth*direction;
-      if (z< -69.85 || z>7.3) continue;
+  // The pump house has two solid end walls; side portals come directly from
+  // the same world data as the opaque panels, so an open yard is never cover.
+  const walls = [...(free.entranceWalls || []),[3.42,5.91,-36.96],[3.42,5.91,-43.04]];
+  // Initial posed suits (including the heavy coat and raised forearm) have
+  // a measured footprint radius <=.76. Keep the whole disc behind both
+  // edges of a panel, not just a line from the camera to the actor's feet.
+  const radius=.83;
+  const portalDepths=[...new Set(walls.map(w=>w[2]))];
+  function concealed(p,x,z) {
+    for (const [a,b,wall] of walls) {
+      const dz=wall-p.z, depth=z-p.z;
+      if(dz*depth<=0 || Math.abs(depth)-Math.abs(dz)<radius) continue;
+      const lo=Math.min(a,b), hi=Math.max(a,b);
+      const at=p.x+(x-p.x)*dz/depth;
+      if ((at-lo)*Math.abs(depth)>radius*Math.hypot(lo-p.x,dz)
+       && (hi-at)*Math.abs(depth)>radius*Math.hypot(hi-p.x,dz)) return true;
+    }
+    return false;
+  }
+  // Only at a story cue. First try the far side of a portal, then the
+  // side edges of the live camera. Never appear crouched in the open.
+  function entrances(p,direction,crowded,extended=false) {
+    const heading=Number.isFinite(p.heading)?p.heading:0;
+    const sx=Math.sin(heading),cz=Math.cos(heading),slots=[];
+    const start=crowded ? 6.25 : .75;
+    function row(z) {
+      if (z< -69.85 || z>7.3) return;
+      const dz=z-p.z;
       for (const side of [-1,1]) {
-        let lo = 0, hi = open ? 5.55 : 2.5;
-        // Leave room for feet and elbows. Never put anyone inside the set dressing.
+        let lo=0,hi=open ? 5.87 : 2.5;
         if (side>0 && Math.abs(z+40)<4.05) hi=2.35;
         if (side<0 && Math.abs(z+14)<1.1) hi=1.25;
+        if (side<0 && z< -28.3 && z> -39.7) hi=2.6;
+        if (side>0 && z< -57.85 && z> -63.3) hi=2.6;
         for (let j=0;j<6;j++) {
-          const x = (lo+hi)*0.5, rim = side*(x+0.48);
-          if (free(rim,z) && free(rim,z-0.36) && free(rim,z+0.36)) lo=x;
+          const x=(lo+hi)*.5, rim=side*(x+.48);
+          if(free(rim,z)&&free(rim,z-.36)&&free(rim,z+.36)) lo=x;
           else hi=x;
         }
-        if (lo<1.1) continue;
-        // Broad banks allow an inner and an outer position; narrow ones do not.
-        for (let offset=0;offset<lo-1.0;offset+=1.6) {
-          const x=side*(lo-offset), dx=x-p.x, dz=z-p.z;
-          const d=Math.hypot(dx,dz);
-          if (d<4.3 || d>18 || !free(x,z)) continue;
-          const angle = Math.acos(clamp((-dx*sx-dz*cz)/d,-1,1));
-          // Margin includes the whole suit and a little camera movement.
-          const unseen = angle > halfFov + Math.asin(0.48/d) + 0.035;
-          let hidden = false;
-          for (const wall of [-36.96,-43.04]) {
-            const t=(wall-p.z)/dz;
-            if (t>0 && t<1 && p.x+dx*t>3.42+0.48*t && p.x+dx*t<5.91-0.48*t) hidden=true;
-          }
-          if (offset===0 || unseen || hidden) slots.push({x,z,d,angle,hidden,unseen});
+        // Include the inner and outer marks flanking a wide bay. Checking
+        // the walk to the centre also rejects the far side of an island.
+        for (const r of [lo,lo-1.68,lo-3.36,4.75]) {
+          if(r<1.1 || r>lo) continue;
+          const x=side*r,dx=x-p.x,d=Math.hypot(dx,dz);
+          if(d<4.3 || (!extended && d>18) || !free(x,z) || (r>3 && !free(side*3.14,z))) continue;
+          const angle=Math.acos(clamp((-dx*sx-dz*cz)/d,-1,1));
+          const hidden=concealed(p,x,z);
+          // Pitched views can see farther sideways at boot level. Cover
+          // that extra arc and allow a little roll and camera travel.
+          const unseen=angle > halfFov + Math.asin(radius/d) + Math.atan(2.2/d)+.035;
+          if(hidden || (unseen && !extended))slots.push({x,z,d,angle,hidden});
         }
+      }
+    }
+    if(!extended)for (let depth=start; depth<=17.5; depth+=.75)row(p.z+depth*direction);
+    // Exact inset marks are stable when a frame skips over the threshold.
+    for(const z of portalDepths) {
+      for(const inset of [1.1,2.92]) {
+        const depth=direction*(z-p.z)+inset;
+        if(depth>=start && (extended || depth<=17.5))row(z+direction*inset);
       }
     }
     return slots;
@@ -73,11 +98,9 @@ export function createMission(open = null) {
     let best, score = -Infinity;
     for (const v of slots) {
       if (chosen.some(a => dist(a,v)<1.64)) continue;
-      // Prefer the actual wall or an entrance outside the viewport.
-      // When neither exists, frame a longer, staggered stand-up at the road edge.
       const side = lane*v.x>0 ? 3.5 : 0;
       const spread = chosen.some(a => a.x*v.x>0) ? 0 : 4;
-      const framing = v.hidden ? 38 : v.unseen ? 32 : 16*v.angle - 1.5*Math.max(0,11-v.d);
+      const framing = v.hidden ? 45 : 32;
       const cost = 0.43*Math.abs(mark-v.z) + 0.7*Math.max(0,8-v.d);
       const overlap = chosen.some(a => a.x*v.x>0 && Math.abs(a.angle-v.angle)<0.13);
       const value = framing + side + spread - cost - (overlap ? 5 : 0);
@@ -94,14 +117,27 @@ export function createMission(open = null) {
     const crowded = group.some(([,z]) => Math.abs(z-player.z)<6);
     const direction = crowded && player.z < -55 ? 1 : -1;
     const slots=index ? entrances(player,direction,crowded) : [], chosen=[];
+    let alternate,distant;
     s.wave = index + 1;
     living = group.length;
     for (let i=0; i<group.length; ++i) {
       const [x,mark,kind] = group[i];
       const markZ = crowded ? player.z + direction*(7+4*i) : mark;
-      const slot = takeSlot(slots,chosen,x,markZ);
+      let slot = takeSlot(slots,chosen,x,markZ);
+      // Running past a station or turning back down a very narrow aisle
+      // can exhaust its forward shoulder. Check the other end of the set.
+      if (!slot && index) {
+        alternate ??= entrances(player,-direction,crowded);
+        slot=takeSlot(alternate,chosen,x,markZ);
+      }
+      if (!slot && index) {
+        // Exceptional corners at the far end: use a more distant portal
+        // rather than relaxing visibility, clearance or cast spacing.
+        distant ??= [...entrances(player,direction,crowded,true),...entrances(player,-direction,crowded,true)];
+        slot=takeSlot(distant,chosen,x,markZ);
+      }
       const z = slot?.z ?? markZ, startX = slot?.x ?? (free(x,z) ? x : 0);
-      const entrance = index===0 ? 'opening' : slot?.hidden ? 'wall' : slot?.unseen ? 'edge' : 'rise';
+      const entrance = index===0 ? 'opening' : slot?.hidden ? 'wall' : slot ? 'edge' : 'authored';
       s.actors.push({
         id:firstID+i, x:startX, z, kind, hp:stats[kind].hp,
         entrance, entry:index===0 ? 1 : 0, entryYaw:Math.atan2(-startX,0),
