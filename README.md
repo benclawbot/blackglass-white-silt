@@ -266,3 +266,31 @@ detail uses existing material batches and no new external downloads.
 - The existing ACES, procedural materials, lighting and surface effects remain.
   Surface cues and short practical flash lighting add feedback without a
   new physics world or external asset downloads.
+
+## Checkpoint V23 — Optional chest-cam capture
+
+Pause, choose **Bodycam**, and resume. **Camera FX** controls the strength; **Bodycam
+float** tunes the turn pocket. **REC ON/OFF** toggles the recording-style overlay
+and does not start a video recording. Press **Q** or tap **Focus** to narrow
+the view. **Field Cam** retains the original camera, clean presentation and mix.
+
+- Bodycam has a lower render-only mount with travel-synced step pulses, breath
+  and damage heartbeat. No changes to the hit ray, missions, navigation, AI or maps.
+- Desktop Full uses one framebuffer copy and one optional pass for aspect-correct
+  barrel distortion, edge softness, colour fringing, sensor noise, practical
+  flare, damp-lens marks and pan smear. The scene's ACES look is not applied twice.
+  Exposure and white balance ease toward scene-driven light estimates; no frame
+  readback. Brief low-bitrate effects do not freeze gameplay.
+- Full can step down to Economy or Lite if the framebuffer exceeds the budget,
+  GPU lens overhead exceeds 5% repeatedly where timing is supported, or cadence
+  suffers. Mobile and Low skip the optical pass and use the lighter framing and
+  vignette. Reduced Motion bypasses Bodycam presentation, including sensor
+  effects and microphone processing. Title and Pause do not run the lens.
+- Bodycam mic uses the bundled bank with filtering, soft saturation, transient
+  ducking and shared foot plants. No additional ambient loops or downloads.
+- Verification: `node --test tests/*.mjs`. In desktop Chrome use **F3**,
+  then compare the same location and quality setting in Field Cam and Bodycam.
+  Use **FPS ON** in the settings on touch. In a 1080p software WebGL run with
+  Full forced for a matched comparison, median frame time was 118.6 ms Field
+  Cam and 134.2 ms Bodycam (13% above the baseline). This does not meet the
+  5% target with Full forced; hardware 1080p and physical mobile FPS are unverified.

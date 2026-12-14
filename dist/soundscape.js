@@ -108,7 +108,8 @@ const sectorMix={
   lift:{damp:.93,motor:.108,rate:.43,cut:720,floor:'floor',air:.46,accent:'strain'},
   beacon:{damp:.027,motor:.013,rate:1.05,cut:1300,floor:'slush',air:1.51,accent:'hiss'}
 };
-function createGraph(ctx){
+function createGraph(ctx,initialStrength){
+  let strength=0,mic=null;
   const buffer=new Map();
   let action=null;
   function actionLayer(){
@@ -120,6 +121,23 @@ function createGraph(ctx){
   }
   function audio(key){
     if(buffer.has(key))return buffer.get(key);
+    if(key==='squelch'){
+      // A radio gate closing on a short burst of band-limited static.
+      // Bake once; this is a normal, low-priority voice, not a fourth loop.
+      const rate=clips.click[0],snap=actionLayer();
+      const b=ctx.createBuffer(1,Math.round(.146*rate),rate),d=b.getChannelData(0);
+      let seed=7351,low=0,high=0;
+      for(let i=0;i<d.length;i++){
+        seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+        high+=.56*(seed/2147483648-1-high);
+        low+=.18*(high-low);
+        const t=i/rate,gate=Math.min(1,t*400,Math.max(0,(.105-t)*100));
+        const snapAt=i-Math.round(.084*rate);
+        const click=snapAt>=0&&snapAt<snap.length?snap[snapAt]:0;
+        d[i]=((high-low)*gate+.56*click)*Math.min(1,(d.length-i-1)/120);
+      }
+      buffer.set(key,b);return b;
+    }
     const [rate,code]=clips[key];
     if(key==='click'){
       const layer=actionLayer(),b=ctx.createBuffer(1,layer.length,rate);
@@ -149,12 +167,44 @@ function createGraph(ctx){
     curve[i]=Math.sign(x)*(mag<.56?mag:.56+.30*Math.tanh((mag-.56)/.30));
   }
   ceiling.curve=curve;ceiling.connect(main);
-  const fx=volume(1,ceiling),ambience=volume(1,ceiling);
+  // All dry voices and both environment returns share one simulated chest
+  // microphone. Field starts on the original path at unity; no mic DSP is
+  // allocated until first use. The safety ceiling remains after the blend.
+  const sum=volume(1),dry=volume(1,ceiling);
+  sum.connect(dry);
+  const fx=volume(1,sum),ambience=volume(1,sum);
+  function setBodycam(amount){
+    if(strength===amount)return;
+    if(!mic){
+      const low=ctx.createBiquadFilter(),sat=ctx.createWaveShaper();
+      low.type='lowpass';low.frequency.value=4300;low.Q.value=-2.5;
+      const response=new Float32Array(1025);
+      for(let i=0;i<response.length;i++)response[i]=.52*Math.tanh(2.34*(i/512-1));
+      sat.curve=response;
+      mic=volume(0,ceiling);
+      sum.connect(low);low.connect(sat);sat.connect(mic);
+    }
+    strength=amount;
+    gainTo(dry.gain,1-strength,.017);gainTo(mic.gain,strength,.017);
+    if(!strength){
+      ambience.gain.cancelScheduledValues(now());
+      gainTo(ambience.gain,1,.023);
+    }
+  }
+  function transient(){
+    if(!strength)return;
+    const at=now(),gain=ambience.gain;
+    // Fast attack and slower microphone gain recovery. Replace pending
+    // releases on repeated transients instead of stacking timers.
+    gain.cancelScheduledValues(at);
+    gain.setTargetAtTime(1-.51*strength,at,.005);
+    gain.setTargetAtTime(1,at+.046,.105);
+  }
   function send(small){
     const level=volume(small?0:.28);
     if(ctx.createConvolver){
       const ir=ctx.createConvolver();ir.normalize=false;ir.buffer=impulse(ctx,small);
-      fx.connect(level);level.connect(ir);ir.connect(ceiling);
+      fx.connect(level);level.connect(ir);ir.connect(sum);
     }
     return level;
   }
@@ -190,6 +240,9 @@ function createGraph(ctx){
       if(oldest.priority>priority)return;
       retire(oldest);
     }
+    const width=1-.36*strength;
+    panAt*=width;
+    if(endPan!=null)endPan*=width;
     const src=ctx.createBufferSource(),vol=volume(level),pos=pan(panAt);
     src.buffer=audio(key);src.playbackRate.value=speed;
     const at=time+delay;
@@ -230,32 +283,34 @@ function createGraph(ctx){
     for(const L of loops){silence(L.vol);L.src.stop(now()+.026)}
     loops.length=0;
   }
-  function beds(t,indoors,generator,pitch,bearing,opening,cutoff,wind=1){
+  function beds(t,indoors,generator,pitch,bearing,opening,cutoff,wind=1,drive=0){
     if(!loops.length)return;
     const [l,r,m]=loops;
     // Roll off the top octave first. Outside the wind is wide; under the
     // roof its remaining presence comes from the open side of the bay.
     const front=.5+.27*Math.sin(t*.71+.56*Math.sin(t*.33))+.23*Math.cos(t*1.18);
     const sweep=.13*Math.sin(t*.91)+.061*Math.cos(t*1.89);
-    const wet=(1-.75*indoors)*(.78+.36*front)*wind;
+    const gust=1+strength*(.22+drive*(.46+.22*Math.sin(t*7.23)));
+    const wet=(1-.75*indoors)*(.78+.36*front)*wind*gust;
     const tone=(.82+.31*front)*Math.pow(.117,indoors);
     gainTo(l.vol.gain,.072*wet*(1+sweep),.135);
     gainTo(r.vol.gain,.068*wet*(1-sweep),.16);
     gainTo(l.tone.frequency,5620*tone,.10);gainTo(r.tone.frequency,5090*tone,.10);
     if(l.pos.pan){
-      const width=.69-.415*indoors;
+      const width=(.69-.415*indoors)*(1-.46*strength);
       gainTo(l.pos.pan,opening-width,.108);gainTo(r.pos.pan,opening+width,.108);
     }
     gainTo(m.vol.gain,generator,.131);gainTo(m.src.playbackRate,pitch,.23);
     gainTo(m.tone.frequency,cutoff,.096);
-    if(m.pos.pan)gainTo(m.pos.pan,bearing,.108);
+    if(m.pos.pan)gainTo(m.pos.pan,bearing*(1-.36*strength),.108);
     gainTo(yard.gain,.29-indoors*.251,.088);gainTo(room.gain,.47*indoors,.076);
   }
   function audible(active){
     main.gain.cancelScheduledValues(now());
     gainTo(main.gain,active?.94:0,active?.015:.008);
   }
-  return {clip,start,stop,beds,audible};
+  setBodycam(initialStrength);
+  return {clip,start,stop,beds,audible,setBodycam,transient};
 }
 
 export function createSoundscape({muted=false,contextFactory=null,sector=null}={}){
@@ -264,6 +319,11 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
   let prev=null,actors=new Map(),nextStep=.36,foot=-1,lastSpeed=0,sinceTick=0;
   let nextAir=3.3,effort=0,breath=0,elapsed=0,listener={x:0,z:6,heading:0};
   let nextTurn=0,fabricCooldown=0,lastPass=0;
+  let micStrength=0,nextRadio=0;
+  function setBodycam(amount=0){
+    micStrength=Number.isFinite(amount)?clamp(amount):0;
+    graph?.setBodycam(micStrength);
+  }
   const variants=new Map();
   const doc=globalThis.document;
   let observer=false;
@@ -287,7 +347,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
         ctx=contextFactory?contextFactory():new AC();
       }
       if(ctx.state==='suspended'||ctx.state==='interrupted')ctx.resume?.()?.catch?.(()=>{});
-      if(!graph)graph=createGraph(ctx);
+      if(!graph)graph=createGraph(ctx,micStrength);
       if(!observer&&doc?.addEventListener){
         doc.addEventListener('visibilitychange',visibility);
         observer=true;
@@ -306,7 +366,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
     if(reset){
       prev=null;actors.clear();variants.clear();nextStep=.36;foot=-1;
       sinceTick=elapsed=lastSpeed=effort=breath=nextTurn=fabricCooldown=lastPass=0;
-      nextAir=3.3;graph?.stop();
+      nextAir=3.3;nextRadio=0;graph?.stop();
     }
     hidden=!!doc?.hidden;playing=true;
     return !muted&&!hidden&&unlock();
@@ -344,6 +404,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
   function cue(kind='shot',placed){
     if(!audible())return;
     if(kind==='shot'){
+      graph.transient();
       graph.clip(choose('arc'),.76+Math.random()*.070,.045,.957+Math.random()*.086,5);
     }
     if(kind==='hit'){
@@ -363,16 +424,21 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
     }
     if(kind==='reset')graph.clip('reset',.30,.165,.935+Math.random()*.073,3);
   }
-  function foley(dt,p,s){
+  function foley(dt,p,s,stepPulse){
     if(!prev)return;
     const d=Math.hypot(p.x-prev.x,p.z-prev.z);
     // A checkpoint relocation is not a stride or a sudden stop.
     if(d>=.8){lastSpeed=nextTurn=0;nextStep=.36;return}
     const speed=d/Math.max(dt,.001);
     if(speed>.08){
+      // Match the camera jolt exactly in body mode. Advance the original
+      // distance clock in parallel for a clean switch back to Field.
       nextStep-=d;
-      if(nextStep<=0){
-        nextStep+=1.185;foot*=-1;
+      const planted=nextStep<=0;
+      if(planted)nextStep+=1.185;
+      const synced=micStrength>0&&typeof stepPulse==='boolean';
+      if(synced?stepPulse:planted){
+        foot*=-1;
         const ground=mix?.floor||surface(p);
         const material=ground==='slush'?.88:ground==='floor'?.89:1;
         const drive=clamp(speed/5.25);
@@ -384,7 +450,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
         if(fabricCooldown<=0&&speed>.58){
           const buckle=foot>0&&speed>2.5;
           const hard=ground==='floor'||ground==='rock';
-          const gear=(.022+.060*drive)*(hard?1:.82);
+          const gear=(.022+.060*drive)*(hard?1:.82)*(1+.66*micStrength);
           graph.clip(buckle?'click':choose('cloth'),gear,-foot*.16,
             (.77+.22*drive+Math.random()*.067)*(buckle?.86:1),1,
             .074-.031*drive,buckle?(hard?4500:2800):0);
@@ -392,22 +458,23 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
         }
       }
     }else if(speed<=.08&&lastSpeed>2){
-      if(fabricCooldown<=0)graph.clip(choose('cloth'),.105,foot*.17,.91,1);
+      if(fabricCooldown<=0)graph.clip(choose('cloth'),.105*(1+.4*micStrength),foot*.17,.91,1);
       fabricCooldown=.38;nextStep=Math.min(nextStep,.55);
     }
     const angle=Math.abs(Math.atan2(Math.sin(p.heading-prev.heading),Math.cos(p.heading-prev.heading)));
     nextTurn+=angle;
     fabricCooldown-=dt;
     if(nextTurn>.74&&fabricCooldown<=0){
-      graph.clip(choose('cloth'),.085,(p.heading>prev.heading?-.17:.17),.8+Math.random()*.12,1);
+      graph.clip(choose('cloth'),.085*(1+.45*micStrength),(p.heading>prev.heading?-.17:.17),.8+Math.random()*.12,1);
       nextTurn=0;fabricCooldown=.59;
     }
     lastSpeed=speed;
     const tired=clamp((speed-2.5)/2.6)+clamp(.52-s.hp/Math.max(s.maxHp,1));
     effort=clamp(effort+(tired>.2?tired*.38:-.24)*dt);
     breath-=dt;
-    if(effort>.5&&breath<=0){
-      graph.clip(choose('breath'),.067+.040*effort,.06,.94+.09*effort,1);
+    if(breath<=0&&(effort>.5||(micStrength>.01&&elapsed>2.7))){
+      const level=effort>.5?.067+.040*effort+.03*micStrength:(.042+.07*effort)*micStrength;
+      graph.clip(choose('breath'),level,.06,.94+.09*effort,1);
       breath=3.7-1.46*effort+Math.random()*.84;
     }
   }
@@ -487,7 +554,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
       nextAir=elapsed+5.4+Math.random()*5.9;
     }
   }
-  function update(dt,p,s,cast){
+  function update(dt,p,s,cast,stepPulse){
     if(!playing||disposed||!s||!p||!Number.isFinite(dt))return;
     listener=p;dt=clamp(dt,0,.25);
     if(audible()){
@@ -498,7 +565,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
           const distanceBlend=1/(1+.027*distance(at));
           const pulse=.86+.14*Math.sin(elapsed*.73);
           graph.beds(elapsed,mix.damp,mix.motor*(.26+.74*distanceBlend)*pulse,
-            mix.rate+.042*Math.sin(elapsed*.45),pan(at.x,at.z)*.77,.06*Math.cos(elapsed*.21),mix.cut,mix.air);
+            mix.rate+.042*Math.sin(elapsed*.45),pan(at.x,at.z)*.77,.06*Math.cos(elapsed*.21),mix.cut,mix.air,clamp(lastSpeed/5.25));
         }else{
           const bay=smooth(1.48,3.72,p.x)*(1-smooth(2.82,3.37,Math.abs(p.z+40)));
           const cage=clamp((-p.z-68.8)*.54)*clamp(2.8-Math.abs(p.x));
@@ -512,11 +579,18 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
           const cutoff=furnace?340+(1-blocked)*near*near*(4380+940*power):3500;
           const opening=bay*.58*pan(1.58,-40);
           graph.beds(elapsed,Math.max(bay,cage*.84),level*near**1.48,
-            .79+.25*power,direct*.74*(1-.6*blocked),opening,cutoff);
+            .79+.25*power,direct*.74*(1-.6*blocked),opening,cutoff,1,clamp(lastSpeed/5.25));
         }
         sinceTick=.082;
       }
-      foley(dt,p,s);
+      foley(dt,p,s,stepPulse);
+      // Some sector captions contain a continuously changing degree count;
+      // cue their milestones, not every revision of a navigation hint.
+      if(micStrength&&s.caption&&elapsed>=nextRadio&&
+          (mix?!prev||s.cleared>prev.cleared:s.caption!==prev?.caption)){
+        graph.clip('squelch',.17*micStrength,-.105,1,1);
+        nextRadio=elapsed+1.2;
+      }
       if(mix){
         if(prev&&s.cleared>prev.cleared)spatial('online',prev.station||p,.37,1.02,4);
         if(elapsed>=nextAir){
@@ -528,8 +602,8 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
     }else actors.clear();
     if(!prev)prev={};
     prev.x=p.x;prev.z=p.z;prev.heading=p.heading||0;
-    prev.cleared=s.cleared;prev.station=s.station;prev.phase=s.phase;prev.stage=s.stage;prev.progress=s.progress;
+    prev.caption=s.caption;prev.cleared=s.cleared;prev.station=s.station;prev.phase=s.phase;prev.stage=s.stage;prev.progress=s.progress;
     prev.open=s.total>0&&s.cleared>=s.total&&(s.stage==='gate'||s.stage==='done');
   }
-  return {start,stop,cue,update,setMuted,get muted(){return muted},dispose};
+  return {start,stop,cue,update,setBodycam,setMuted,get muted(){return muted},dispose};
 }

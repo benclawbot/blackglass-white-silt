@@ -227,15 +227,49 @@
 #chapterBadge{color:#f7b385;font-size:.73rem;font-weight:850;letter-spacing:.075em}
 
 /* The focus toggle lives above the move stick, clear of the right-side action and safe areas. */
-.touch #focus{position:absolute;left:var(--left);bottom:calc(var(--bottom) + var(--stick) + 10px);
+.touch #focus{position:absolute;right:calc(var(--safe-r) + var(--thumb-pad) + var(--fire-size) + 9px);bottom:var(--bottom);
   min-width:58px;min-height:48px;padding:0 9px;pointer-events:auto;touch-action:none;
   border:1px solid #c5b69e83;border-radius:6px;background:#171b20c9;color:#fff3dc;
   font:700 11px system-ui;letter-spacing:.065em}
 .touch #focus[aria-pressed="true"]{background:#64452be8;border-color:#f6c98d}
-.bodycam #film{background:radial-gradient(ellipse at 50% 47%,transparent 45%,#050b1670 88%,#07090dc7 128%)}
+
 #bodycamDeadzone{max-width:8rem;accent-color:#caba9b}
 #bodycamDeadzone:disabled{opacity:.45}
-@media(max-height:370px) and (orientation:landscape){.touch #focus{bottom:calc(var(--bottom) + var(--stick) + 5px)}}
+
 
 #visuals .cameraRow{display:grid;grid-template-columns:minmax(6.5em,1fr) minmax(100px,1.3fr)}
 #bodycam{min-width:96px;padding-inline:8px}
+
+/* Capture UI is a recording readout, not a mission overlay. The camera panel
+   uses its own two columns; the gameplay reticle remains untouched. */
+.captureSettings{display:flex;gap:6px}
+.captureSettings button{flex:1;min-width:0;padding-inline:7px}
+.captureSettings button:disabled{opacity:.5;cursor:default}
+.captureSettings button[aria-pressed="true"]{color:#ffdbc7;background:#4d2723;border:1px solid #ff8e6c7a}
+#visuals .captureStrengthRow{grid-template-columns:minmax(5em,1fr) minmax(50px,1.1fr) 2.85em}
+#visuals #bodycamStrength{min-width:38px;width:100%;accent-color:#e5b98e}
+#captureHud{position:absolute;inset:0;pointer-events:none}
+#captureHud::before,#captureHud::after{content:"";position:absolute;width:clamp(15px,3.8vw,44px);height:clamp(15px,3.8vw,32px);opacity:.62}
+#captureHud::before{top:calc(var(--top) + 2px);left:calc(var(--left) - 5px);border-top:1px solid #e3e8e4;border-left:1px solid #e3e8e4}
+#captureHud::after{bottom:calc(var(--bottom) - 8px);right:calc(var(--right) - 4px);border-bottom:1px solid #e3e8e4;border-right:1px solid #e3e8e4}
+.captureMeta{position:absolute;display:grid;grid-template-columns:auto auto;gap:5px 12px;justify-items:end;
+ top:calc(var(--top) + 82px);right:var(--right);padding:6px 8px;
+ font:700 clamp(10px,1.6vw,13px)/1 ui-monospace,monospace;letter-spacing:.035em;
+ background:#07101792;color:#f4f0df;border-right:1px solid #c5cfc66b;
+ text-shadow:0 1px 2px #000;white-space:nowrap}
+.captureLive{color:#ffd7c4}.captureLive i{display:inline-block;width:6px;height:6px;border-radius:50%;background:#ff593e;
+ margin-right:5px;box-shadow:0 0 7px #ff775d91;vertical-align:1px;animation:rec-pulse 2.7s ease-in-out infinite}
+.captureId{color:#c6d2ca}
+@keyframes rec-pulse{0%,66%,100%{opacity:1}72%{opacity:.66}}
+.bodycam.capture-lite #film{background:radial-gradient(ellipse at 50% 48%,transparent 44%,#050a11aa 88%,#03070aed 123%);
+ opacity:var(--capture-opacity,.86)}
+#captureCrack{position:absolute;inset:0;pointer-events:none;opacity:0;
+ background:linear-gradient(144deg,transparent 72%,#deedee50 72.2%,transparent 72.45%) top right/28% 29% no-repeat,
+ linear-gradient(128deg,transparent 70%,#eaffff40 70.2%,transparent 70.5%) top right/31% 34% no-repeat,
+ radial-gradient(ellipse at 100% 0,#49606aa6,transparent 44%)}
+@media(max-height:515px) and (min-width:550px){
+ .plate #visuals{max-height:calc(100dvh - var(--safe-t) - var(--safe-b) - 12px);overflow:auto;overscroll-behavior:contain}
+ .touch #use{left:auto;right:var(--right);bottom:calc(var(--bottom) + var(--fire-size) + 9px);
+   max-width:calc(100% - var(--left) - var(--right) - 160px);transform:none}
+}
+@media(prefers-reduced-motion:reduce){.captureLive i{animation:none}#captureCrack{display:none}}

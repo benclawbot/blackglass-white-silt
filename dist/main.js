@@ -20,6 +20,7 @@ import { createMobileEdges, createEdgeBudget } from './mobile-edges.js';
 import { createSceneLoad } from './scene-load.js';
 import { createPresentationRig } from './presentation-rig.js';
 import { createPresentationLens } from './presentation-lens.js';
+import { captureFov, captureStrength, createCapturePressure, createCaptureGpuMeter, updateMeter, captureClock } from './bodycam-pipeline.js';
 const $=id=>document.getElementById(id);
 const chapterKey=(()=>{
  try{return new URL(window.location.href).searchParams.get('chapter')||''}catch{return ''}
@@ -81,34 +82,61 @@ let energy=8, cooldown=0, reloading=0, kicked=0, hitFlash=0, harm=0, frame=0;
 let gait=0, lean=0, headYaw=0, headPitch=0, followYaw=0, followPitch=0;
 let dustStep=0, impactFrom=null;
 const rig=createPresentationRig();
-let bodycam=false,focusButton=false,focusMouse=null,deadzone=.42,baseFov=65,travelSpeed=0,previousGround=null;
+let bodycam=false,focusButton=false,focusMouse=null,deadzone=.57,bodycamStrength=.86,baseFov=65,travelSpeed=0,previousGround=null;
+let lensDamage=0,stepPulse=false,recordHud=true,recordSecond=-1;
+const capturePressure=createCapturePressure();
+const optical={strength:0,time:0,panX:0,panY:0,exposure:1,whiteBalance:0,focus:0,damage:0,wet:0,
+  flareX:0,flareY:0,flarePower:0,economy:false};
+const glints=[];
+const projectedLight=new T.Vector3();
+const captureTheme=({
+ pumps:[.24,-.55,.95], archive:[.41,.68,.01],lift:[.37,.43,.30],
+ kilns:[.65,.72,.08],glass:[.84,-.28,.32],relay:[.68,-.42,.15],
+ freight:[.69,.16,.10],turbine:[.82,.31,.12],reservoir:[.22,-.61,.33],beacon:[.46,.58,.25]
+})[chapter?.theme]||[.55,-.36,.38];
+const activeCapture=()=>captureStrength(bodycam&&mode==='play',quiet,bodycamStrength);
 const flashRestore=new T.Vector3(),flashAt=new T.Vector3();
 let worldFlashUntil=-1;
-let lens=null;
+let lens=null,captureGpu=null;
 const lensSetting='blackglass:white-silt:bodycam:1';
 try{
  const pref=JSON.parse(window.localStorage.getItem(lensSetting)||'{}');
  bodycam=pref.on===true;
  if(Number.isFinite(pref.deadzone))deadzone=clamp(pref.deadzone,0,1);
+ if(Number.isFinite(pref.strength))bodycamStrength=clamp(pref.strength,0,1);
+ recordHud=pref.hud!==false;
 }catch{}
 function syncPresentation(save=false){
  text('bodycam',bodycam?'BODYCAM':'FIELD CAM');
  $('bodycam').setAttribute('aria-pressed',String(bodycam));
  $('bodycamDeadzone').value=String(deadzone);
  $('bodycamDeadzone').disabled=!bodycam;
- document.body.classList.toggle('bodycam',bodycam);
+ $('bodycamStrength').value=String(bodycamStrength);
+ $('bodycamStrength').disabled=!bodycam;
+ text('bodycamStrengthValue',Math.round(bodycamStrength*100)+'%');
+ $('bodycamHud').setAttribute('aria-pressed',String(recordHud));
+ $('bodycamHud').disabled=!bodycam;
+ text('bodycamHud',recordHud?'REC ON':'REC OFF');
+ const strength=activeCapture();
+ document.body.classList.toggle('bodycam',strength>0);
+ document.body.style?.setProperty?.('--capture-opacity',String(strength));
+ $('captureHud').hidden=strength<=0||!recordHud;
+ soundscape.setBodycam?.(strength);
+ if(strength<=0)$('captureCrack').style.opacity='0';
+ capturePressure.reset();
  if(!bodycam)lens?.reset();
- if(save)try{window.localStorage.setItem(lensSetting,JSON.stringify({on:bodycam,deadzone}));}catch{}
+ captureGpu?.reset();
+ if(save)try{window.localStorage.setItem(lensSetting,JSON.stringify({on:bodycam,deadzone,strength:bodycamStrength,hud:recordHud}));}catch{}
 }
 function syncFocus(){
  $('focus').setAttribute('aria-pressed',String(focusButton));
 }
-syncPresentation();syncFocus();
 function text(id,s){const node=$(id);if(node.textContent!==s)node.textContent=s}
 
 let prop;
 const fxLight=new T.PointLight(0xffad6c,0,7);scene.add(fxLight);
 const soundscape = createSoundscape({sector:chapter?.theme});
+syncPresentation();syncFocus();
 const renderBudget = createRenderBudget();
 let mobileEdges=null, edgeBudget=null;
 let staticSlate=null, slateExposure;
@@ -193,7 +221,7 @@ function begin(checkpoint=false,event){
  energy=8;cooldown=reloading=kicked=hitFlash=harm=0;
  gait=lean=beat=followYaw=followPitch=dustStep=0;impactFrom=null;fx.reset();
  headYaw=player.heading;headPitch=player.tilt;mode='play';
- previousGround=null;travelSpeed=0;worldFlashUntil=-1;rig.reset();
+ previousGround=null;travelSpeed=0;worldFlashUntil=-1;lensDamage=0;stepPulse=false;recordSecond=-1;rig.reset();syncPresentation();
  cast.reset();cover.hidden=end.hidden=true;hud.hidden=false;
  shownObjective='';
  updateReadout(mission.state,bearing(mission.state.target),'',energy,false);
@@ -201,7 +229,7 @@ function begin(checkpoint=false,event){
 }
 function slate(next){
  if(mode===next)return;
- mode=next;clearInput();renderBudget.reset();fx?.reset();document.exitPointerLock?.();hud.hidden=true;$('fall').style.opacity='0';
+ mode=next;syncPresentation();lens?.reset();clearInput();renderBudget.reset();fx?.reset();document.exitPointerLock?.();hud.hidden=true;$('fall').style.opacity='0';
  soundscape.stop(next);
  if(next==='title'){$('continueGame').hidden=true;cover.append($('visuals'));$('visuals').hidden=!ready;cover.hidden=false;end.hidden=true;return}
  end.append($('visuals'));
@@ -216,11 +244,12 @@ function slate(next){
  end.scrollTop=0;
  $('retry').focus?.({preventScroll:true});
 }
-function resume(event){if(mode==='pause'){graphics.resetMeter();mode='play';hud.hidden=false;end.hidden=true;soundscape.start();if(!mobile||event?.pointerType==="mouse")lockLook(event)}}
+function resume(event){if(mode==='pause'){graphics.resetMeter();mode='play';syncPresentation();hud.hidden=false;end.hidden=true;soundscape.start();if(!mobile||event?.pointerType==="mouse")lockLook(event)}}
 function path(x,z,r=.24){
  return sceneWorld.open(x,z) && sceneWorld.open(x-r,z) && sceneWorld.open(x+r,z) && sceneWorld.open(x,z-r) && sceneWorld.open(x,z+r);
 }
 function walk(dt){
+ stepPulse=false;
  const m=input.keys, f=(m.has('KeyW')||m.has('ArrowUp')?1:0)-(m.has('KeyS')||m.has('ArrowDown')?1:0)-input.my;
  const s=(m.has('KeyD')||m.has('ArrowRight')?1:0)-(m.has('KeyA')||m.has('ArrowLeft')?1:0)+input.mx;
  const scale=(m.has('ShiftLeft')?5.25:4.2)*dt/Math.max(1,Math.hypot(f,s));
@@ -231,9 +260,16 @@ function walk(dt){
  const travel=Math.hypot(player.x-prevX,player.z-prevZ), step=1-Math.exp(-dt*13);
  const help=quiet?0:1,speed=travel/Math.max(.001,dt);travelSpeed=speed;
  gait+=(Math.min(1,speed/4.3)*help-gait)*step;
- beat=(beat+travel*5.3)%(Math.PI*2);
+ const stride=beat+travel*5.3,cycle=Math.PI*2;
+ stepPulse=stride>=cycle;
+ beat=stride%cycle;
+ const capture=activeCapture();
+ if(stepPulse&&capture>0)rig.impulse('step',(.34+clamp(speed/5.25,0,1)*.52)*capture);
  dustStep+=travel;
- if(dustStep>.77){dustStep%=.77;fx.emit('step',{x:player.x,z:player.z},.48);if(speed>4.55)rig.impulse('step',.26);}
+ if(dustStep>.77){
+  dustStep%=.77;fx.emit('step',{x:player.x,z:player.z},.48);
+  if(capture<=0&&speed>4.55)rig.impulse('step',.26);
+ }
  const sideways=(Math.cos(a)*(player.x-prevX)-Math.sin(a)*(player.z-prevZ))/Math.max(.001,dt);
  lean+=(clamp(sideways/5.3,-1,1)*help-lean)*step;
  const bob=(Math.sin(2*beat)*.017+Math.sin(beat)*.007)*gait;
@@ -301,19 +337,43 @@ function bearing(target,distance,alignment){
  const a=Math.atan2(Math.sin(d),Math.cos(d));const n=Math.hypot(dx,dz);
  return (Math.abs(a)<.45?'↑':Math.abs(a)>2.7?'↓':a<0?'→':'←')+' '+Math.ceil(Number.isFinite(distance)?distance:n)+' m';
 }
+function captureLight(dt){
+ let best=0;
+ for(const light of glints){
+  projectedLight.set(light.x,light.y,light.z);
+  const d=projectedLight.distanceToSquared(camera.position);
+  if(d>1350)continue;
+  projectedLight.project(camera);
+  if(projectedLight.z<-1||projectedLight.z>=1||Math.abs(projectedLight.x)>1||Math.abs(projectedLight.y)>1)continue;
+  const gain=Math.min(1,light.gain/(2+d*.09));
+  if(gain<best)continue;
+  best=gain;optical.flareX=projectedLight.x;optical.flareY=projectedLight.y;
+ }
+ optical.flarePower+=(best-optical.flarePower)*-Math.expm1(-dt*8);
+ updateMeter(optical,dt,captureTheme[0]+best*.57,captureTheme[1]+best*.18);
+}
 function draw(dt,edges=false){
  sceneWorld.update?.(dt,time,mission.state);
  setpiece.update(dt,time,mission.state);
  cinema.update(dt,time,player,mission.state,quiet);
  if(mode==='title'){camera.position.set(-.45,sceneWorld.ground(-.45,6)+1.67,6);camera.rotation.set(.012,chapter?(mission.state.spawn.heading??0):-.068,0,'YXZ')}
  else alignCamera();
- const play=mode==='play',p=rig.pose;
- const nextFov=play?baseFov-(mobile?8:11)*p.focus:baseFov;
+ const play=mode==='play',p=rig.pose,strength=activeCapture();
+ const low=$('quality').value==='low';
+ const capture=play&&strength>0;
+ const nextFov=play?captureFov(baseFov,camera.aspect,strength,p.focus,p.sprint||0,mobile||low)-(mobile?8:11)*p.focus*(1-strength*.48):baseFov;
  if(Math.abs(nextFov-camera.fov)>.015){camera.fov=nextFov;camera.updateProjectionMatrix()}
  if(play&&!quiet){
+   if(capture){
+    camera.position.y+=p.chestY||0;
+    camera.translateX(p.chestX||0);camera.translateZ(p.chestZ||0);
+    camera.rotateY(p.chestYaw||0);camera.rotateX(p.chestPitch||0);camera.rotateZ(p.chestRoll||0);
+   }
    camera.translateX(p.shakeX);camera.translateY(p.shakeY);camera.rotateZ(p.shakeRoll);
  }
  camera.updateMatrixWorld();camera.getWorldDirection(cameraDirection);
+ const canUseLens=capture&&!mobile&&!low&&!renderBudget.pressured()&&capturePressure.tier>0;
+ const probe=canUseLens&&renderer.domElement.width*renderer.domElement.height<=2100000&&captureGpu?.prime()===true;
  water.update(camera,time,quiet,mobile);
  renderer.autoClear=true;
  const lightPulse=play&&!quiet&&worldFlashUntil>frame&&fxLight.intensity<.38;
@@ -334,10 +394,22 @@ function draw(dt,edges=false){
   prop.flash.intensity=quiet?0:kicked*kicked*1.35;
   prop.setCharge?.(energy/8);
   renderer.autoClear=false;renderer.clearDepth();renderer.render(viewScene,viewCam);renderer.autoClear=true;
-  if(bodycam&&!mobile&&!quiet){
+  let fullCapture=false;
+  if(probe)captureGpu.endWorld();
+  if(canUseLens){
    lens??=createPresentationLens(T,renderer);
-   lens?.resolve(Math.max(harm*.56,clamp((travelSpeed-4.15)/1.2,0,1)*.72));
+   optical.strength=strength;optical.time=time;
+   optical.panX=followYaw;optical.panY=followPitch;
+   optical.focus=p.focus;optical.damage=lensDamage;optical.wet=captureTheme[2];
+   optical.economy=capturePressure.tier===1;
+   captureLight(dt);
+   if(probe)captureGpu.startOptic();
+   try{fullCapture=lens?.resolve(Math.max(harm*.56,clamp((travelSpeed-4.15)/1.2,0,1)*.72),optical)===true}
+   finally{if(probe)captureGpu.finish(fullCapture)}
   }
+  if(!fullCapture)lens?.reset();
+  document.body.classList.toggle('capture-lite',capture&&!fullCapture);
+  $('captureCrack').style.opacity=capture&&!fullCapture?String(lensDamage*strength*.62):'0';
  }
 }
 function update(ts){
@@ -350,6 +422,7 @@ function update(ts){
  }else staticSlate=null;
  time+=dt;
  if(mode==='play'){
+  if(!document.hidden&&!mobile&&activeCapture()>0)capturePressure.sample(elapsed);
   if(!document.hidden && renderBudget.sample(elapsed)){zoomSize();graphics.pressure();}
   walk(dt);
   watchMotion(dt);
@@ -364,14 +437,24 @@ function update(ts){
    if(pending.hit)impactFrom={x:pending.x,z:pending.z};
    fx.emit('signal',{x:pending.x,y:sceneWorld.ground(pending.x,pending.z)+1.27,z:pending.z},.55);
   }
-  if(s.hp<before){harm=.66;rig.impulse('damage',.44)}
+  if(s.hp<before){harm=.66;lensDamage=Math.min(1,lensDamage+.39);rig.impulse('damage',.44)}
+  lensDamage*=Math.exp(-dt*.18);
   rig.update(dt,{yawRate:followYaw,pitchRate:followPitch,lean,gait,beat,
     focused:focusButton||focusMouse!==null||input.keys.has('KeyQ'),
-    bodycam,quiet,slim:camera.aspect<.85,deadzone});
+    bodycam:bodycam&&bodycamStrength>0,quiet,slim:camera.aspect<.85,deadzone,
+    strength:activeCapture(),speed:travelSpeed,harm,sprinting:travelSpeed>4.55,time});
   fx.update(dt,player);
   $('fall').style.opacity=String(harm);
   cast.update(s.actors,dt,sceneWorld.ground,{x:player.x,z:player.z});
-  soundscape.update(dt,player,s,cast);
+  soundscape.update(dt,player,s,cast,stepPulse);
+  if(activeCapture()>0&&recordHud){
+   const sec=Math.floor(s.elapsed||0);
+   if(sec!==recordSecond){
+    recordSecond=sec;
+    text('captureClock',captureClock(sec));
+    text('captureBattery',Math.max(61,100-Math.floor(sec/34))+'%');
+   }
+  }
   if(frame++%3===0){
    const impact=harm>.22?((impactFrom?bearing(impactFrom).split(' ')[0]+' ':'')+'IMPACT'):'';
    updateReadout(s,bearing(s.target,s.routeDistance,s.alignment),impact,energy,reloading>0);
@@ -431,7 +514,7 @@ function released(e){
 }
 window.addEventListener('pointerup',released);window.addEventListener('pointercancel',released);window.addEventListener('lostpointercapture',released);
 window.addEventListener('blur',clearInput);window.addEventListener('resize',zoomSize);
-document.addEventListener('visibilitychange',()=>{staticSlate=null;renderBudget.reset();edgeBudget?.reset()});
+document.addEventListener('visibilitychange',()=>{staticSlate=null;renderBudget.reset();capturePressure.reset();edgeBudget?.reset()});
 $('start').addEventListener('click',event=>{
  const selected=$('chapterSelect').value;
  if(selected!==(chapter?.id||''))return openChapter(selected);
@@ -450,6 +533,8 @@ $('focus').addEventListener('click',e=>{
 });
 $('bodycam').addEventListener('click',()=>{bodycam=!bodycam;syncPresentation(true)});
 $('bodycamDeadzone').addEventListener('input',()=>{deadzone=clamp(Number($('bodycamDeadzone').value)||0,0,1);syncPresentation(true)});
+$('bodycamStrength').addEventListener('input',()=>{bodycamStrength=clamp(Number($('bodycamStrength').value)||0,0,1);syncPresentation(true)});
+$('bodycamHud').addEventListener('click',()=>{recordHud=!recordHud;syncPresentation(true)});
 function pauseGame(){
  if(mode==='play')slate('pause');
 }
@@ -472,6 +557,7 @@ try{
  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
  renderer.shadowMap.enabled=!mobile;renderer.shadowMap.type=T.PCFSoftShadowMap;
  renderer.domElement.hidden=true;canvasHost.prepend(renderer.domElement);zoomSize();
+ if(!mobile&&!quiet)captureGpu=createCaptureGpuMeter(renderer.getContext?.(),capturePressure.overhead);
  if(mobile){
   edgeBudget=createEdgeBudget(renderer.getContext?.());
   if(edgeBudget)mobileEdges=createMobileEdges(T,renderer);
@@ -485,6 +571,14 @@ try{
  setpiece=chapter?{update(){}}:createSetpiece(T,scene,sceneWorld);
  cinema=chapter?{update(){}}:installCinema(T,scene,renderer,sceneWorld);
  water=chapter?{update(){}}:installWater(T,scene,renderer,sceneWorld);
+ scene.updateMatrixWorld(true);
+ for(const light of cinema.captureLights||[])if(light.w>0)glints.push({x:light.x,y:light.y,z:light.z,gain:light.w});
+ scene.traverse(light=>{
+  if(light!==fxLight&&(light.isPointLight||light.isSpotLight)){
+    light.getWorldPosition(projectedLight);
+    glints.push({x:projectedLight.x,y:projectedLight.y,z:projectedLight.z,gain:Math.min(13,light.intensity)});
+  }
+ });
  prop=makeViewProp(T,viewScene);cinema.bindForeground?.(prop,camera);
  if(mobile&&renderer.isWebGLRenderer)installMobileVisibility(T,scene,camera);
  graphics.start(renderer,cinema);

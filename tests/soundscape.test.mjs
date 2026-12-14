@@ -127,3 +127,47 @@ test('stepping follows distance, wheel ruts, snow, floor and wet aggregate; tele
     mix.dispose();
   }
 });
+test('body mic is optional, cached, gain-bounded and respects the playback cap',()=>{
+  const {mix,tick,s,shots,active,ctx,stats}=session();
+  const shapers=[],filters=[];
+  const {createWaveShaper,createBiquadFilter}=ctx;
+  ctx.createWaveShaper=()=>{const n=createWaveShaper();shapers.push(n);return n};
+  ctx.createBiquadFilter=()=>{const n=createBiquadFilter();filters.push(n);return n};
+  mix.setBodycam(5);
+  assert.equal(stats().boots,0);
+  mix.start(true);tick();
+  assert.equal(shapers.length,2);
+  const wet=shapers[1];
+  assert.equal(wet.to.gain.value,1);
+  assert(wet.curve.every(x=>Math.abs(x)<.53));
+  assert(filters.some(f=>f.type==='lowpass'&&f.to===wet));
+  for(let i=0;i<45;i++){
+    mix.setBodycam(i%3===0?0:.4);
+    assert.equal(wet.to.gain.value,i%3===0?0:.4);
+  }
+  assert.equal(shapers.length,2);
+  mix.setBodycam(NaN);assert.equal(wet.to.gain.value,0);
+  s.caption='field';tick(3);assert.equal(shots().length,0);
+  mix.setBodycam(1);
+  s.caption='gate';tick(3);assert.equal(shots().length,1);
+  assert.equal(shots()[0].buffer.duration,.146);
+  for(let i=0;i<40;i++)mix.cue('shot');
+  assert.equal(active().filter(v=>v.loop).length,3);
+  assert.equal(active().filter(v=>!v.loop).length,12);
+  mix.dispose();
+});
+test('explicit Bodycam foot plants replace the distance clock but Field keeps it',()=>{
+  const {mix,s,p,cast,shots}=session();
+  mix.setBodycam(1);mix.start(true);
+  const frame=pulse=>mix.update(1/60,p,s,cast,pulse);
+  frame(false);
+  for(let i=0;i<10;i++){p.z-=.05;frame(false)}
+  assert.equal(shots().length,0);
+  p.z-=.05;frame(true);
+  assert.equal(shots().length,2);
+  mix.setBodycam(0);p.z-=.05;frame(true);
+  assert.equal(shots().length,2);
+  for(let i=0;i<20;i++){p.z-=.05;frame(false)}
+  assert.equal(shots().length,4);
+  mix.dispose();
+});
