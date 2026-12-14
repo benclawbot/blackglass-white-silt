@@ -62,7 +62,7 @@ function groundStyle(theme){
      float ring=sin(ripple.y*34.+yardTime*.83+sin(ripple.x*12.)+4.8*grain.r);
      float dith=sin(ripple.x*14.+yardTime*.69+sin(ripple.y*2.4)+2.05*frost.g);
      water+=vec3(.021,.074,.096)*max(0.,dith*ring+grain.b*.37);
-     diffuseColor.rgb=mix(water,vec3(.31,.82,.94),streak*(.45+.34*grain.r))+swell*.52;
+     diffuseColor.rgb=mix(water,vec3(.31,.82,.94),streak*(.19+.25*grain.r)*(.62+.38*bed.r))+swell*.52;
      ice=0.;puddle=1.;
     `;
     case 'kilns': return `
@@ -177,7 +177,7 @@ function wallStyle(theme){
   }
 }
 
-function fieldMap(T,rows,height){
+function fieldMap(T,rows,height,theme){
   // R: soft contact and bounced light. G: occlusion toward the directional
   // source, projected from actual roof heights. B: how close the snow bank
   // lies to a structure. Sampled once per floor pixel, never per frame on CPU.
@@ -201,7 +201,16 @@ function fieldMap(T,rows,height){
     bytes[k]=255*(1-.78*Math.exp(-d*3.5)-.18*Math.exp(-d*.64));
     bytes[k+1]=255*shade;
     bytes[k+2]=255*clamp(1-d*.71);
-    bytes[k+3]=255;
+    // Packed practical-light mask. The fixtures themselves emit separately;
+    // this channel paints their soft pool without an extra light or draw call.
+    const u=col-c-.5,v=row-r-.5;
+    let practical=0;
+    if(theme==='pumps') practical=Math.exp(-v*v*17)*(.33+.67*Math.exp(-u*u*7));
+    if(theme==='archive') practical=Math.exp(-(u*u+v*v)*11)*(r%2===0&&c%2===0?1:.18);
+    if(theme==='lift') practical=Math.exp(-u*u*28)*(.23+.77*Math.exp(-v*v*8));
+    if(theme==='kilns') practical=Math.exp(-d*.69)*(.62+.38*Math.cos((col+row)*3.3));
+    if(theme==='glass') practical=Math.exp(-u*u*47)*Math.exp(-v*v*3);
+    bytes[k+3]=255*clamp(practical);
   }
   const t=new T.DataTexture(bytes,w,h);
   t.name='Baked yard contact, sun and snow shelter';
@@ -225,7 +234,7 @@ function makeFloor(T,ground,size,palette,maps){
       '#include <uv_vertex>','#include <uv_vertex>\nyardUV=uv; yardPos=position.xz; vMapUv=yardPos*.283;vNormalMapUv=vMapUv;');
     s.fragmentShader='varying vec2 yardUV;varying vec2 yardPos;uniform vec2 yardShift; uniform float yardSnow,yardTime;uniform sampler2D yardLight,yardWeather;\n'+s.fragmentShader
       .replace('#include <color_fragment>',`
-        vec3 lightField=texture2D(yardLight,yardUV).rgb;
+        vec4 lightField=texture2D(yardLight,yardUV);
         vec2 driftUV=mat2(.81,.5864,-.5864,.81)*(yardPos+yardShift);
         vec3 bed=texture2D(yardWeather,driftUV*.084).rgb;
         vec3 frost=texture2D(yardWeather,driftUV.yx*.146+bed.rg*.08).rgb;
@@ -239,6 +248,13 @@ function makeFloor(T,ground,size,palette,maps){
         diffuseColor.rgb=mix(mud*(1.-.44*puddle),crust,ice);
         diffuseColor.rgb*=.80+.43*grain.g;
         ${groundStyle(maps.theme)}
+        ${maps.theme!=='relay'?`
+          // Irregular wear crosses tile boundaries and interrupts repetition.
+          float track=abs(fract((yardPos.x+yardPos.y*.073)/6.8)-.5);
+          float traffic=clamp(1.4-6.*abs(track-.24),0.,1.);
+          diffuseColor.rgb*=.73+.28*grain.g+.29*bed.g-.18*traffic*frost.r;
+          puddle*=.67+.33*frost.r;
+        `:''}
       `)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(.80,.19,puddle);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=normalize(mix(normal,nonPerturbedNormal,.41*ice+.90*puddle));')
@@ -247,8 +263,15 @@ function makeFloor(T,ground,size,palette,maps){
         outgoingLight+=vec3(.20,.26,.32)*puddle*glint;
         ${maps.theme==='kilns'?'outgoingLight+=vec3(.42,.053,.006)*pow(lightField.b,.62)*grain.g;':''}
         ${maps.theme==='archive'?'outgoingLight*=.44+.88*max(0.,cos((yardPos.y-6.)*.924)*cos(yardPos.x*.924));':''}
-        ${maps.theme==='pumps'?'outgoingLight+=vec3(.012,.11,.13)*streak*(.34+frost.g);':''}
+        ${maps.theme==='pumps'?'outgoingLight+=vec3(.012,.08,.105)*streak*(.23+frost.g);':''}
         outgoingLight*=mix(vec3(1.),vec3(.49,.55,.69),lightField.g)*lightField.r;
+        ${({
+          pumps:'outgoingLight+=lightField.a*vec3(.058,.225,.27)*(.22+.78*glint);',
+          kilns:'outgoingLight+=lightField.a*vec3(.22,.052,.01)*(.50+.5*grain.g);',
+          glass:'outgoingLight+=lightField.a*vec3(.23,.23,.173)*(.24+.76*grain.g);',
+          archive:'outgoingLight+=lightField.a*vec3(.32,.18,.071)*(.30+.70*grain.r);',
+          lift:'outgoingLight+=lightField.a*vec3(.25,.103,.02)*(.31+.69*grain.r);'
+        })[maps.theme]||''}
         #include <opaque_fragment>
       `);
   };
@@ -281,6 +304,10 @@ function weathered(T,maps,metal){
         diffuseColor.rgb=mix(concrete*3.20,vec3(.94)+concrete*.53,paint);
         #include <color_fragment>
         ${metal?'':wallStyle(maps.theme)}
+        ${maps.theme!=='relay'?`
+          float runoff=clamp(1.33-.35*face.y,0.,1.)*scale.g;
+          diffuseColor.rgb*=.96-.16*scale.r-.22*runoff*(1.-abs(upFace));
+        `:''}
         float humid=1.-smoothstep(.06,.79,face.y-.26*scale.r);
         diffuseColor.rgb*=1.-.47*humid-.24*grit;
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.18,.088,.044),grit*paint*.38);
@@ -298,15 +325,62 @@ function weathered(T,maps,metal){
   return mat;
 }
 
+// A small baked angular profile supplies a different distant horizon to
+// each outdoor district: two ridgelines and one layer of distant landmarks.
+function horizonProfile(T,theme){
+  const profile=new Uint8Array(512*4),tau=Math.PI*2;
+  const shapes={
+    kilns:[.105,.044,.058,10],glass:[.093,.032,.10,7],
+    freight:[.072,.027,.065,11],turbine:[.115,.043,.084,7],
+    reservoir:[.157,.052,.10,12],beacon:[.097,.036,.081,9]
+  };
+  const [alt,relief,features,bays]=shapes[theme];
+  for(let i=0;i<512;i++){
+    const a=i*tau/512;
+    const mountain=alt+relief*(.5*Math.sin(a*5+2.1)+.35*Math.cos(a*9)+.20*Math.sin(a*19));
+    const nearer=mountain*.56+relief*(.38*Math.cos(a*7+1)+.21*Math.sin(a*27));
+    const f=(i*bays/512)%1;
+    const run=Math.floor(i*bays/512);
+    const vary=.28+.72*(.5+.5*Math.cos(run*13.3));
+    let landmark=0;
+    switch(theme){
+      case 'glass':
+        landmark=features*(1-Math.abs(f-.5)*2)*vary;
+        if(f>.38&&f<.52)landmark+=.025;
+        break;
+      case 'freight':
+        landmark=f>.63&&f<.71?features*1.11*vary:f>.17&&f<.82?.010*vary:0;
+        break;
+      case 'kilns':
+        landmark=f>.31&&f<.43?features*vary:f>.49&&f<.74?.021*vary:0;
+        break;
+      case 'reservoir':
+        landmark=features*Math.max(0,1-Math.abs(f-.46)*4.1)*vary;
+        break;
+      case 'turbine':
+        landmark=f>.45&&f<.52?features*vary:.013*vary;
+        break;
+      default:landmark=features*vary*(1-Math.abs(f-.5)*2);
+    }
+    profile[i*4]=255*clamp(mountain*2.8);
+    profile[i*4+1]=255*clamp(nearer*2.8);
+    profile[i*4+2]=255*clamp((nearer*.66+landmark)*2.8);
+    profile[i*4+3]=255;
+  }
+  const t=new T.DataTexture(profile,512,1);
+  t.name='District skyline profile';t.wrapS=T.RepeatWrapping;
+  t.needsUpdate=true;t.minFilter=t.magFilter=T.LinearFilter;return t;
+}
 function makeSky(T,maps,air){
   const night=maps.theme==='reservoir',sunset=maps.theme==='beacon',industrial=maps.theme==='kilns';
+  const extraSky=maps.theme!=='relay';
   const sky=new T.Mesh(new T.SphereGeometry(1,24,12),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,depthTest:false,
     uniforms:{atmosphere:{value:air},high:{value:new T.Color(yards[maps.theme][10])},
-      clouds:{value:maps.sky},ridge:{value:maps.rim||null},yardTime:maps.clock},
+      clouds:{value:maps.sky},ridge:{value:maps.rim||null},profile:{value:maps.horizon||null},yardTime:maps.clock},
     vertexShader:`varying vec3 ray;
       void main(){ray=position;gl_Position=(projectionMatrix*vec4(mat3(viewMatrix)*position,1.)).xyww;}`,
-    fragmentShader:`varying vec3 ray;uniform vec3 atmosphere,high;uniform sampler2D clouds,ridge;uniform float yardTime;
+    fragmentShader:`varying vec3 ray;uniform vec3 atmosphere,high;uniform sampler2D clouds,ridge,profile;uniform float yardTime;
       void main(){
         vec3 d=normalize(ray);
         float u=atan(d.z,d.x)*.159155+.50;
@@ -315,6 +389,10 @@ function makeSky(T,maps,air){
         float l=dot(cloud,vec3(.27,.6,.13));
         vec3 col=mix(atmosphere,high,smoothstep(-.12,.66,h));
         col*=.68+1.14*l;
+        ${extraSky?`
+          float edge=smoothstep(.37,.65,l+h*.18);
+          col=mix(col*.77,col*1.12+atmosphere*.095,edge);
+        `:''}
         ${sunset?`
           float streak=texture2D(clouds,vec2(u*2.9,h*1.67+.42)).r;
           float ember=exp(-abs(h-.09)*4.1);
@@ -334,9 +412,16 @@ function makeSky(T,maps,air){
           float sun=max(dot(d,normalize(vec3(1.,.17,-.17))),0.);
           col+=vec3(1.,.57,.26)*(${sunset||industrial?'1.1':'.28'}*pow(sun,12.)+.6*pow(sun,170.)+3.*smoothstep(${sunset?'.9973,.9982':'.99925,.9996'},sun));
         `}
-        ${(maps.theme==='relay'||night||maps.theme==='turbine')?`
+        ${(maps.theme==='relay'||night||maps.theme==='turbine'||sunset)?`
           vec4 rim=texture2D(ridge,vec2(u,clamp(h*${maps.theme==='relay'?'.74':'1.9'},.001,.499)));
           col=mix(col,atmosphere*(.56+rim.r*.65),rim.a*.62);
+        `:''}
+        ${extraSky?`
+          vec3 horizon=texture2D(profile,vec2(u,.5)).rgb/2.8;
+          vec3 air=atmosphere*(.49+.17*l);
+          col=mix(col,air,1.-smoothstep(-.004,.009,h-horizon.r));
+          col=mix(col,air*.70,1.-smoothstep(-.004,.005,h-horizon.g));
+          col=mix(col,air*.58,1.-smoothstep(-.003,.003,h-horizon.b));
         `:''}
         gl_FragColor=vec4(col,1.);
         #include <tonemapping_fragment>
@@ -507,6 +592,98 @@ function workshops(T,root,theme,palette,maps){
       case 'beacon':
         post(-1.55,0x555567);band(0xe1dacf,h,.095);
         if(v%3===0){trim(accent,.027,.9,1.771,.088,1.79,.087);light(0xffcd72,.027,1.8,.11,.24);}
+        break;
+    }
+  }
+  // Authored focal assemblies on selected solid façades. Keep the shared
+  // geometry/material batches and do not change mission or collision bounds.
+  function exhibit(x,z,dx,dz,h){
+    const yaw=Math.atan2(dx,dz);
+    const b=(c,u,y,w,a,d=.14,o=1.82,k='beam',roll=0)=>{
+      const edge=1.7+(o-1.7)*.40;
+      part(k,c,x+u*dz+dx*edge,y,z-u*dx+dz*edge,w,a,d*.40,yaw,roll);
+    };
+    const lamp=(c,u,y,w,a)=>b(c,u,y,w,a,.068,1.99,'light');
+    switch(theme){
+      case 'pumps':
+        b(0x182832,0,1.62,2.9,2.7,.23);
+        for(const u of [-.96,0,.96]){
+          b(0x427f85,u,1.63,.38,2.77,.37,1.96,'drum');
+          b(0x954822,u,1.12,.55,.21,.55,1.99,'drum');
+          b(0x2c4149,u,2.72,.48,.16,.47,1.98,'drum');
+        }
+        b(0x9a4d30,0,3.01,2.86,.27,.29,2.0);
+        lamp(0x9effff,0,3.32,2.82,.09);
+        break;
+      case 'kilns':
+        b(0x25212a,0,1.49,3.16,2.57,.22);
+        b(0x7e3820,0,1.49,2.55,2.13,.25);
+        b(0x271b1a,0,1.50,2.17,1.83,.27);
+        for(const u of [-.91,-.61,-.30,0,.30,.61,.91]){
+          b(0x813619,u,.87,.15,.53,.14,2.01);
+          lamp(0xffb46b,u,.94,.068,.37);
+        }
+        for(const u of [-1.31,1.31])b(0x838079,u,1.49,.14,2.29,.20,2.02);
+        break;
+      case 'glass':
+        b(0x526655,0,h+.12,3.32,.24,.60);
+        for(const u of [-1.28,0,1.28]){
+          b(0x4a5f54,u,(h+5.6)*.5,.13,5.6-h,.13,1.64);
+          b(0x8ca097,u,2.27,.041,2.3,.048,1.74);
+        }
+        b(0x577367,0,3.18,3.22,.09,.095,1.64);
+        b(0x8eaea1,0,5.57,3.22,.12,.16,1.66);
+        b(0x77948a,0,4.21,2.77,.07,.069,1.64,'beam',.64);
+        break;
+      case 'freight':
+        b(0x231e20,0,1.27,3.11,2.34,.095);
+        b(0xc18846,0,1.28,2.84,2.22,.11);
+        for(const u of [-1.28,-.64,0,.64,1.28]){
+          b(0x473d36,u,1.26,.074,2.22,.12,1.89);
+          if(Math.abs(u)>.2)b(0xb1a193,u,1.19,.053,1.89,.079,1.96,'drum');
+        }
+        b(0xe4d6ad,-.74,1.71,.51,.35,.037,1.96);
+        b(0x6a423c,.75,.51,.40,.17,.049,1.96);
+        break;
+      case 'turbine':
+        b(0x333834,.01,.51,2.82,1.02,.26);
+        b(0x657669,-.65,.55,1.07,.73,.16,2.01);
+        b(0x75806d,.68,.55,1.19,.73,.16,2.01);
+        for(const y of [.37,.48,.59,.70])b(0x242f2d,.68,y,.86,.05,.063,2.11);
+        lamp(0xd9e6a2,-.97,.75,.082,.065);
+        break;
+      case 'reservoir':
+        for(const [u,height,color,roll] of [[-1.08,2.19,0x447f9d,-.16],[-.46,2.64,0x619eb2,.17],[.34,2.42,0x39768c,-.26],[.97,1.81,0x82b9c6,.28]]){
+          b(color,u,height*.5,.78,height,.28,1.77,'crag',roll);
+        }
+        b(0x9aafba,0,h-.21,1.6,.119,.11,2.0);
+        break;
+      case 'archive':
+        b(0x382719,0,1.5,2.93,2.68,.18);
+        for(const y of [.51,1.07,1.63,2.19]){
+          b(0x9a7148,0,y,2.75,.11,.21,1.92);
+          for(const u of [-.99,-.34,.31,.96]){
+            b(0x776048,u,y+.22,.50,.29,.11,1.93);
+            b(0xcab38a,u,y+.23,.19,.084,.035,2.02);
+          }
+        }
+        lamp(0xffdfa5,0,2.91,1.18,.07);
+        break;
+      case 'lift':
+        b(0x222b35,0,1.4,3.16,2.71,.15);
+        for(const u of [-1.23,-.82,-.41,0,.41,.82,1.23])b(0x56616b,u,1.4,.102,2.57,.129,1.89);
+        for(const y of [.18,1.38,2.65])b(0x87602e,0,y,3.18,.15,.17,1.97);
+        for(let i=-2;i<=2;i++)b(0xcb9432,i*.46,1.38,.23,.18,.05,2.08,'beam',.45);
+        lamp(0xf8a443,0,2.86,1.85,.114);
+        break;
+      case 'beacon':
+        b(0x3d4249,0,.52,2.92,.99,.23);
+        b(0x9a9385,0,.71,2.56,.19,.12,2.02);
+        for(const u of [-1,0,1]){
+          b(0x65423a,u,1.01,.14,1.85,.18,1.90);
+          b(0x65352e,u,1.82,.26,.22,.24,1.88);
+          lamp(0xffd591,u,1.86,.093,.079);
+        }
         break;
     }
   }
@@ -699,12 +876,15 @@ function workshops(T,root,theme,palette,maps){
     }
     rotorMesh.instanceMatrix.needsUpdate=true;
   }
-  return {part,build,frontage,roof,span,animate};
+  return {part,build,frontage,exhibit,roof,span,animate};
 }
 
 // Identifiers hang above the routes like industrial bay signs. The four
 // faces are one mesh per station; no invisible console blocks a crossing.
 function station(T,root,work,plan,cell,ground){
+  const series={pumps:['PUMP CONTROL','#76c9d5'],kilns:['FURNACE YARD','#f9a164'],glass:['BOTANICAL HOUSE','#9bc6a7'],
+    freight:['DOCK OPERATIONS','#ffcb6f'],turbine:['WIND SERVICE','#e8d6a8'],reservoir:['ICE SURVEY','#9ed9ee'],
+    archive:['MUNICIPAL RECORDS','#e4ca96'],lift:['HOIST CONTROL','#ecaa61'],beacon:['COAST WATCH','#f3b79f']}[plan.theme];
   const {tile,x,z,row,col}=cell,exit=tile==='X';
   const label=exit?'EXIT':plan.objectives?.find(o=>o.symbol===tile)?.label||'STATION';
   const top=4.1;
@@ -735,7 +915,14 @@ function station(T,root,work,plan,cell,ground){
     const pen=canvas.getContext('2d');
     if(pen){
       pen.fillStyle='#101821';pen.fillRect(0,0,384,288);
-      pen.fillStyle='#ffffff';pen.fillRect(0,0,384,10);
+      pen.fillStyle=series?.[1]||'#ffffff';pen.fillRect(0,0,384,8);
+      if(series){
+        pen.font='bold 17px sans-serif';pen.textAlign='left';pen.fillText(series[0],21,31,279);
+        pen.fillRect(21,45,342,2);
+        for(let i=0;i<9;i++)pen.fillRect(295+i*7,21,i%3===0?4:2,11);
+        pen.fillRect(21,260,342,2);
+      }
+      pen.fillStyle='#ffffff';
       pen.textAlign='center';pen.font='900 173px sans-serif';pen.fillText(exit?'↗':'0'+tile,192,173,337);
       pen.font='bold 42px sans-serif';pen.fillText(label.toUpperCase(),192,245,347);
       map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=2;
@@ -801,10 +988,11 @@ export function buildCampaignWorld(T,scene,plan,manager){
     mud:tex('brown_mud_rocks_01',true),ruts:tex('brown_mud_rocks_01_n'),
     wall:tex('concrete_layers',true),relief:tex('concrete_layers_n'),
     grit:tex('scree'),sky:!interior(theme)&&tex('overcast',true,true),
-    rim:['relay','turbine','reservoir'].includes(theme)&&tex('frost-rim',false,true),
+    rim:openAir(theme)&&tex('frost-rim',false,true),
     pine:['relay','glass'].includes(theme)&&tex('spruce',true,true),
     weed:['turbine','glass'].includes(theme)&&tex('bracken',true,true),
-    field:fieldMap(T,rows,roofHeights)
+    horizon:theme!=='relay'&&!interior(theme)&&horizonProfile(T,theme),
+    field:fieldMap(T,rows,roofHeights,theme)
   };
   if(!interior(theme))root.add(makeSky(T,maps,air));
   root.add(makeFloor(T,ground,size,palette,maps));
@@ -830,6 +1018,10 @@ export function buildCampaignWorld(T,scene,plan,manager){
     for(const [dx,dz] of faces){
       const variation=(Math.floor(random()*5)+c+r*3)%5;
       work.frontage(x,z,dx,dz,top,variation,clumps);
+      const spawnFront=Math.abs(x)<=CELL&&z>=6-CELL*2&&z<=6+CELL&&dz===1;
+      if(theme!=='relay'&&(spawnFront||((r*7+c*11+dx-dz)%13+13)%13===0)){
+        work.exhibit(x,z,dx,dz,top);
+      }
     }
     const signature=(Math.abs(x)<1&&z<6&&faces.some(([,dz])=>dz===1))||
        (r===s.row&&faces.some(([dx])=>dx!==0));

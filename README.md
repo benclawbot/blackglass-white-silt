@@ -244,3 +244,10 @@ On a phone, move with the left stick, drag to look and use the contextual contro
 | First Light | Any two beacons open the central hub. Light all three before entering the hub for the dawn ending. |
 
 The exit is the final destination in each sector. The timer advances only during game simulation, not while paused.
+## Checkpoint V21 — Detail pass on sectors 02–10
+
+The nine later sectors now have individual close-up construction kits, worn
+finishes and district-specific station signage. Practical lights are baked into
+the existing ground mask; outdoor skylines use a small angular profile. The
+opener, paths, mission state and mobile quality presets are unchanged. New
+detail uses existing material batches and no new external downloads.
