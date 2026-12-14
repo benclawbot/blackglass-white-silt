@@ -46,6 +46,28 @@ function zoomSize(){
  renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=w<h?66:60;camera.updateProjectionMatrix();viewCam.aspect=w/h;viewCam.updateProjectionMatrix();
  graphics.refresh();
 }
+// Touch look is independent of graphics quality and of any mouse or pen
+// connected to a touch screen. Keep storage access out of pointer movement.
+let touchLook=1;
+if(mobile){
+ const key='blackglass:white-silt:touch-look:1', slider=$('touchLook');
+ function showLook(value){
+  touchLook=Number.isFinite(value)&&value>=.6&&value<=1.6 ? Math.round(value*10)/10 : 1;
+  slider.value=String(touchLook);
+  const display=touchLook.toFixed(1);
+  text('touchLookValue',display+'×');
+  slider.setAttribute('aria-valuetext',display+' times'+(touchLook===1?' (default)':''));
+ }
+ let saved;
+ try{saved=JSON.parse(window.localStorage.getItem(key))}catch{}
+ showLook(saved);
+ $('lookRow').hidden=false;
+ slider.addEventListener('input',()=>showLook(Number(slider.value)));
+ slider.addEventListener('change',()=>{
+  try{window.localStorage.setItem(key,String(touchLook));$('lookNotice').hidden=true}
+  catch{$('lookNotice').hidden=false}
+ });
+}
 function aim(dx,dy,scale=1){
  player.heading-=dx*.0029*scale;player.tilt=clamp(player.tilt-dy*.00265*scale,-1.22,1.09);
 }
@@ -264,7 +286,10 @@ $('use').addEventListener('pointerdown',e=>{input.use=e.pointerId;input.working=
 window.addEventListener('pointermove',e=>{
  const p=e.pointerId,m=input.move;
  if(m?.id===p){const dx=e.clientX-m.x,dy=e.clientY-m.y,d=Math.max(1,Math.hypot(dx,dy)/32);input.mx=dx/d/32;input.my=dy/d/32;$('stick').querySelector('i').style.transform='translate(calc(-50% + '+(dx/d)+'px),calc(-50% + '+(dy/d)+'px))'}
- for(const a of [input.look,input.shoot])if(a?.id===p && !(e.pointerType==='mouse' && document.pointerLockElement===canvasHost)){aim(e.clientX-a.x,e.clientY-a.y,1.11);a.x=e.clientX;a.y=e.clientY}
+ for(const a of [input.look,input.shoot])if(a?.id===p && !(e.pointerType==='mouse' && document.pointerLockElement===canvasHost)){
+  aim(e.clientX-a.x,e.clientY-a.y,1.11*(e.pointerType==='touch'?touchLook:1));
+  a.x=e.clientX;a.y=e.clientY;
+ }
 });
 function released(e){
  const p=e.pointerId;

@@ -146,6 +146,10 @@
 .lightRow{cursor:pointer}
 .lightRow input{flex:1;margin:0;min-width:48px;min-height:48px;accent-color:#f3b57e;touch-action:pan-y;cursor:pointer}
 .lightRow span{font:700 .78rem/1 monospace;letter-spacing:0;text-align:right}
+.touch .lightRow{display:grid;grid-template-columns:7.5em minmax(48px,1fr) 3.25em}
+.touch .lightRow input{width:100%}
+#lookRow{border-top:1px solid #bfa78066;margin-top:6px;white-space:nowrap}
+#lookNotice{font:600 .71rem/1.35 Arial;color:#ffd6a7;text-shadow:0 1px 3px #000}
 #visuals :focus-visible{outline:2px solid #fff;outline-offset:2px}
 #renderStatus{font:600 .71rem/1.4 Arial;color:#cfdbe0;font-variant-numeric:tabular-nums}
 .plate p,.plate .hint,#state,#renderStatus,.plate label{text-shadow:0 1px 3px #000}
@@ -175,6 +179,14 @@
  .plate #statsToggle{width:74px;padding:0 4px}
  .qualityRow{gap:6px}
  .qualityRow select{padding:0 4px}
+}
+
+@media(max-height:600px) and (max-width:549px){
+ .touch #cover{gap:6px}
+ .touch #cover h1{font-size:clamp(2.7rem,9vh,3.5rem)}
+}
+@media(max-height:350px) and (min-width:550px){
+ .touch #cover{gap:6px}
 }
 
 /* Use the actual quarry still behind the loader, never a black GL buffer. */

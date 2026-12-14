@@ -65,8 +65,9 @@ class Stub {
     measureText:s=>({width:10*s.length})},{get:(t,k)=>t[k]||(()=>{})});}
   setAttribute(k,v){this[k]=v;}
 }
-function run({touch=true,locked=true,width=390,height=844,quiet=false,hz=60,webgl=true}={}){
+function run({touch=true,locked=true,width=390,height=844,quiet=false,hz=60,webgl=true,storage}={}){
   const document=new Stub('document'),window=new Stub('window'),nodes={};
+  window.localStorage=storage;
   document.body=new Stub('body');
   for(const tag of html.match(/<[^>]*?\sid="[^"]+"[^>]*>/g)||[]){
     const id=tag.match(/\sid="([^"]+)"/)[1];const el=new Stub(id);el.hidden=/\shidden\b/.test(tag);nodes[id]=el;
@@ -109,6 +110,50 @@ test('offline asset references / matching HUD endpoints',()=>{
   assert.match(css,/#hud\s*\{pointer-events:none/);assert.match(css,/#hud button\s*\{pointer-events:auto/);
   assert.match(css,/touch-action:none/);
   for(const f of [...main.matchAll(/from\s+['"]\.\/(.+?)['"]/g)])assert(read(f[1]).length>0);
+});
+const lookKey='blackglass:white-silt:touch-look:1';
+function checkDrag(run,scale=1,type='touch'){
+  const {get,down,drag,up}=run;
+  const {heading,tilt}=get().player;
+  down('world',41,195,265,type);drag(41,235,281,type);up(41,type);
+  assert(Math.abs(get().player.heading-heading+40*.0029*1.11*scale)<1e-12);
+  assert(Math.abs(get().player.tilt-tilt+16*.00265*1.11*scale)<1e-12);
+}
+function chooseLook(app,v){
+  const slider=app.$('touchLook');
+  slider.value=String(v);slider.emit('input');slider.emit('change');
+}
+test('touch look defaults match original drags; minimum and maximum persist without touching graphics',()=>{
+  const values=new Map();
+  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
+  const app=run({storage});
+  assert.equal(app.$('lookRow').hidden,false);
+  assert.equal(app.$('touchLook')['aria-valuetext'],'1.0 times (default)');
+  app.start();checkDrag(app);app.click('menu');
+  chooseLook(app,.6);
+  assert.equal(values.get(lookKey),'0.6');assert.equal(values.size,1);
+  app.click('retry');checkDrag(app,.6);app.click('menu');
+  chooseLook(app,1.6);
+  assert.equal(values.get(lookKey),'1.6');
+  const next=run({storage});assert.equal(next.$('touchLookValue').textContent,'1.6×');
+  next.start();checkDrag(next,1.6);
+});
+test('touch sensitivity is ignored for mouse and pen on a hybrid, and hidden on desktop',()=>{
+  const storage={getItem:k=>k===lookKey?'1.6':null};
+  const hybrid=run({storage,locked:false});hybrid.start();
+  checkDrag(hybrid,1.6);checkDrag(hybrid,1,'mouse');checkDrag(hybrid,1,'pen');
+  const desktop=run({storage,touch:false,locked:false});
+  assert.equal(desktop.$('lookRow').hidden,true);
+  desktop.start();checkDrag(desktop,1,'mouse');
+});
+test('bad touch preferences never make looking unusable and denied storage gives session-only feedback',()=>{
+  const invalid=run({storage:{getItem:()=>'-9'}});
+  invalid.start();checkDrag(invalid);
+  const unavailable=run({storage:{getItem(){throw Error('blocked')},setItem(){throw Error('blocked')}}});
+  assert.equal(unavailable.$('touchLookValue').textContent,'1.0×');
+  chooseLook(unavailable,1.3);
+  assert.equal(unavailable.$('lookNotice').hidden,false);
+  unavailable.start();checkDrag(unavailable,1.3);
 });
 test('graceful startup without WebGL2',()=>{
   const {$}=run({webgl:false});assert.equal($('start').disabled,true);assert.match($('state').textContent,/WebGL/i);

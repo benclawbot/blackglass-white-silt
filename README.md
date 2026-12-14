@@ -165,3 +165,11 @@ Repeat visits use the browser's HTTP cache with server ETag revalidation.
 There is no offline shell, permanent asset cache or service worker. Online
 access is still required and the browser can evict cached resources.
 Run `node --test tests/*.mjs` for the full offline regression suite.
+
+## Checkpoint V18 — touch look sensitivity
+
+Use **Touch look** on the title screen or in Pause to adjust how far a
+finger drag turns the view. The range is 0.6×–1.6× in 0.1× steps; 1.0×
+keeps the original response. This setting stays in the current browser,
+separate from graphics preferences. If saving is blocked, it still works
+until reload. Mouse, pen, movement speed and mission flow are unchanged.
