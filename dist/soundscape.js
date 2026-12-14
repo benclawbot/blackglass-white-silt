@@ -23,9 +23,7 @@ function blockedByEnd({x,z}){
   const atWall=heater.x+(x-heater.x)*along;
   return smooth(2.92,3.65,Math.abs(z+40))*smooth(2.65,4.1,atWall);
 }
-function decode(ctx,[rate,code]){
-  const data=atob(code), b=ctx.createBuffer(1,data.length*2,rate);
-  const out=b.getChannelData(0);
+function decodePCM(data,out){
   let sample=0,k=16;
   for(let i=0;i<out.length;i++){
     const bits=(data.charCodeAt(i>>1)>>(4*(i&1)))&15;
@@ -35,7 +33,33 @@ function decode(ctx,[rate,code]){
     k=clamp(k+INDEX_SHIFT[bits&7],0,88);
     out[i]=sample/32768;
   }
-  return b;
+  return out;
+}
+
+// Bake three layers together once per local arc variant. One foreground voice
+// per event leaves the remaining slots for dialogue-free cues and movement.
+// The fourth layer (a position-dependent return) stays live on the two sends.
+function stampArc(out,rate,action,index){
+  const latch=Math.round(rate*(.044+.011*index));
+  const attack=Math.round(rate*.022),end=Math.round(rate*.19);
+  let slow=0,peak=0,energy=0;
+  for(let i=0;i<out.length;i++){
+    const raw=out[i],t=i/rate;
+    slow+=(raw-slow)*.29;
+    const transient=i<attack?(raw-slow)*.32*(1-i/attack):0;
+    const j=i-latch;
+    const snap=j>=0&&j<action.length?action[j]*(.34+.026*index):0;
+    // A short downward chord; the upper partial carries on small speakers.
+    let weight=0;
+    if(i<end){
+      const a=2*Math.PI*t*(102+4*index-124*t);
+      weight=(Math.sin(a)+.48*Math.sin(a*2.01))*.26*Math.exp(-t*23)*Math.min(1,t*320,1-i/end);
+    }
+    out[i]=.86*raw+transient+snap+weight;
+    peak=Math.max(peak,Math.abs(out[i]));energy+=out[i]*out[i];
+  }
+  const gain=Math.min(.88/Math.max(peak,.01),.121/Math.sqrt(Math.max(energy/out.length,.0001)));
+  for(let i=0;i<out.length;i++)out[i]*=gain;
 }
 // A short hard-walled reflection vs a spacious, darker double return off
 // the quarry. Both are shared across voices, never rebuilt by a shot.
@@ -86,9 +110,26 @@ const sectorMix={
 };
 function createGraph(ctx){
   const buffer=new Map();
+  let action=null;
+  function actionLayer(){
+    if(!action){
+      const raw=atob(clips.click[1]);
+      action=decodePCM(raw,new Float32Array(raw.length*2));
+    }
+    return action;
+  }
   function audio(key){
-    if(!buffer.has(key))buffer.set(key,decode(ctx,clips[key]));
-    return buffer.get(key);
+    if(buffer.has(key))return buffer.get(key);
+    const [rate,code]=clips[key];
+    if(key==='click'){
+      const layer=actionLayer(),b=ctx.createBuffer(1,layer.length,rate);
+      b.getChannelData(0).set(layer);buffer.set(key,b);return b;
+    }
+    const data=atob(code),b=ctx.createBuffer(1,data.length*2,rate);
+    const pcm=decodePCM(data,b.getChannelData(0));
+    if(key.startsWith('arc'))stampArc(pcm,rate,actionLayer(),Number(key.slice(3)));
+    buffer.set(key,b);
+    return b;
   }
   const now=()=>ctx.currentTime;
   function volume(value,to){
@@ -302,13 +343,22 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
   }
   function cue(kind='shot',placed){
     if(!audible())return;
-    if(kind==='shot')graph.clip(choose('arc'),.79,.045,.952+Math.random()*.086,5);
+    if(kind==='shot'){
+      graph.clip(choose('arc'),.76+Math.random()*.070,.045,.957+Math.random()*.086,5);
+    }
     if(kind==='hit'){
       if(placed)spatial(choose('chip'),placed,.57,.94+Math.random()*.15,4,.036);
       else graph.clip(choose('chip'),.30,0,1,4,.035);
     }
     if(kind==='surface'&&placed){
-      const ice=placed.surface==='ground'&&(Math.abs(placed.x)>1.42||surface(placed)==='slush');
+      const {material}=placed;
+      if(material==='metal'){
+        spatial(choose('chip'),placed,.38,1.04+Math.random()*.17,2,.037);
+        return;
+      }
+      const ice=material==='frozen'||(material!=='stone'&&placed.surface==='ground'&&(mix
+        ? mix.floor==='slush'||mix.floor==='frost'
+        : Math.abs(placed.x)>1.42||surface(placed)==='slush'));
       spatial(choose(ice?'spray':'talus',2),placed,ice?.37:.45,.91+Math.random()*.16,2,.05);
     }
     if(kind==='reset')graph.clip('reset',.30,.165,.935+Math.random()*.073,3);
@@ -325,8 +375,21 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
         nextStep+=1.185;foot*=-1;
         const ground=mix?.floor||surface(p);
         const material=ground==='slush'?.88:ground==='floor'?.89:1;
-        const level=(.104+clamp(speed/5)*.127)*material*(.934+.104*Math.random());
-        graph.clip(choose(ground,4),level,foot*.135,.919+.06*clamp(speed/5)+Math.random()*.078,2);
+        const drive=clamp(speed/5.25);
+        const level=(.093+drive*.15)*material*(.934+.104*Math.random());
+        const pitch=ground==='frost'?.93:ground==='floor'?1.04:ground==='slush'?.96:1;
+        graph.clip(choose(ground,4),level,foot*.135,pitch*(.896+.092*drive+Math.random()*.078),2);
+        // Strap movement trails the planted foot. One moving layer per stride,
+        // never triggered by idle input, blocked motion or a checkpoint jump.
+        if(fabricCooldown<=0&&speed>.58){
+          const buckle=foot>0&&speed>2.5;
+          const hard=ground==='floor'||ground==='rock';
+          const gear=(.022+.060*drive)*(hard?1:.82);
+          graph.clip(buckle?'click':choose('cloth'),gear,-foot*.16,
+            (.77+.22*drive+Math.random()*.067)*(buckle?.86:1),1,
+            .074-.031*drive,buckle?(hard?4500:2800):0);
+          fabricCooldown=.15;
+        }
       }
     }else if(speed<=.08&&lastSpeed>2){
       if(fabricCooldown<=0)graph.clip(choose('cloth'),.105,foot*.17,.91,1);

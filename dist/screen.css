@@ -225,3 +225,17 @@
 .chapterRow select{min-width:0;flex:1;min-height:48px;padding:0 8px;color:#fff1da;background:#141e24;border:1px solid #887365;border-radius:3px}
 .plate .chapterRow button{min-width:0;min-height:48px;padding:0 12px}
 #chapterBadge{color:#f7b385;font-size:.73rem;font-weight:850;letter-spacing:.075em}
+
+/* The focus toggle lives above the move stick, clear of the right-side action and safe areas. */
+.touch #focus{position:absolute;left:var(--left);bottom:calc(var(--bottom) + var(--stick) + 10px);
+  min-width:58px;min-height:48px;padding:0 9px;pointer-events:auto;touch-action:none;
+  border:1px solid #c5b69e83;border-radius:6px;background:#171b20c9;color:#fff3dc;
+  font:700 11px system-ui;letter-spacing:.065em}
+.touch #focus[aria-pressed="true"]{background:#64452be8;border-color:#f6c98d}
+.bodycam #film{background:radial-gradient(ellipse at 50% 47%,transparent 45%,#050b1670 88%,#07090dc7 128%)}
+#bodycamDeadzone{max-width:8rem;accent-color:#caba9b}
+#bodycamDeadzone:disabled{opacity:.45}
+@media(max-height:370px) and (orientation:landscape){.touch #focus{bottom:calc(var(--bottom) + var(--stick) + 5px)}}
+
+#visuals .cameraRow{display:grid;grid-template-columns:minmax(6.5em,1fr) minmax(100px,1.3fr)}
+#bodycam{min-width:96px;padding-inline:8px}

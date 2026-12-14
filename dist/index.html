@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111921"><meta name="description" content="BLACKGLASS: White Silt. An original stormbound first-person campaign slice.">
-<meta name="white-silt-build" content="v21">
+<meta name="white-silt-build" content="v22">
 <title>BLACKGLASS / White Silt</title><link rel="stylesheet" href="./screen.css"></head><body>
 <main id="world" aria-label="White Silt game"><div id="film"></div><div id="fall"></div></main>
 <section id="hud" aria-label="Mission status" hidden>
@@ -19,10 +19,10 @@
 <i id="reticle" aria-hidden="true"></i><span id="impact" role="alert"></span>
 <button id="menu" type="button" aria-label="Pause game and open menu" aria-controls="end" aria-keyshortcuts="Escape P" title="Pause · Esc / P">PAUSE</button>
 <button id="use" hidden></button>
-<div id="controls"><button id="stick" aria-label="Move"><i></i></button><button id="fire" aria-label="Fire or drag to aim"><i></i><span>FIRE</span></button></div>
+<div id="controls"><button id="focus" type="button" aria-label="Toggle focus" aria-pressed="false">FOCUS</button><button id="stick" aria-label="Move"><i></i></button><button id="fire" aria-label="Fire or drag to aim"><i></i><span>FIRE</span></button></div>
 </section>
 <section id="cover" class="plate" aria-label="White Silt title">
-<div class="tag">BLACKGLASS <span>FIELD RECORD · 01 · V21</span></div>
+<div class="tag">BLACKGLASS <span>FIELD RECORD · 01 · V22</span></div>
 <h1>WHITE<br><em>SILT</em></h1>
 <p id="synopsis">The quarry alarms died in the storm. Reach the relay, restore the lift, and get the crew out.</p>
 <p id="chapterBadge" hidden></p>
@@ -35,7 +35,7 @@
   <output id="state" aria-live="polite" aria-atomic="true">Loading engine…</output>
   <progress id="load" aria-label="Scene preparation"></progress>
 </div>
-<div class="hint"><span>TOUCH</span> Move · drag to look · hold FIRE<br><span>KEYBOARD</span> WASD · mouse · E to act<span class="debugHint"> · F3 stats</span></div>
+<div class="hint"><span>TOUCH</span> Move · drag to look · FIRE · FOCUS<br><span>KEYBOARD</span> WASD · mouse · E to act · Q to focus<span class="debugHint"> · F3 stats</span></div>
 <div id="visuals" role="group" aria-label="Game settings" hidden>
   <div class="qualityRow">
     <label for="quality">Quality</label>
@@ -52,6 +52,10 @@
     <span id="exposureValue">1.00×</span>
   </label>
   <div id="renderStatus" role="status"></div>
+  <div class="lightRow cameraRow"><span>Camera look</span><button id="bodycam" type="button" aria-pressed="false">FIELD CAM</button></div>
+  <label class="lightRow cameraRow" for="bodycamDeadzone">Bodycam float
+    <input id="bodycamDeadzone" type="range" min="0" max="1" step="0.01" value="0.42" disabled>
+  </label>
   <label id="lookRow" class="lightRow" for="touchLook" hidden>Touch look
     <input id="touchLook" aria-label="Touch look sensitivity" type="range" min="0.6" max="1.6" step="0.1" value="1">
     <span id="touchLookValue" aria-hidden="true">1.0×</span>

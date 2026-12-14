@@ -251,3 +251,18 @@ finishes and district-specific station signage. Practical lights are baked into
 the existing ground mask; outdoor skylines use a small angular profile. The
 opener, paths, mission state and mobile quality presets are unchanged. New
 detail uses existing material batches and no new external downloads.
+
+## Checkpoint V22 — First-person presentation
+
+- **Field Cam** keeps a steady framing. **Bodycam** adds adjustable floating
+  viewmodel motion. On desktop it can add a subtle lens effect in a bounded
+  pass; phones use the lighter vignette, not another fullscreen GPU pass.
+- Hold **Q** or right mouse on desktop, or tap **FOCUS** on touch. Focus eases
+  into a narrower view. The center ray, actor rules, cooldown, collision,
+  objective timing, checkpoint and level progression remain unchanged.
+- Viewmodel motion uses independent, damped layers. Render-only impulses
+  respond to the fictional tool, damage and movement without moving the
+  logical aim. Reduced motion skips camera impulses and lens distortion.
+- The existing ACES, procedural materials, lighting and surface effects remain.
+  Surface cues and short practical flash lighting add feedback without a
+  new physics world or external asset downloads.
