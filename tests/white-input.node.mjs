@@ -1,0 +1,327 @@
+/*
+ * Offline smoke tests for White Silt. Node 22+. Loads the actual local Three,
+ * application, mission, character rigs, walkable floor and stage. Graphics,
+ * audio devices and browser event delivery are not reproduced. This is NOT
+ * evidence about rendered pixels, physical phones or browser compatibility.
+ *
+ * Usage: node --test tests/white-input.node.mjs
+ */
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import vm from 'node:vm';
+import * as realThree from '../dist/vendor/three.module.min.js';
+import {createMission} from '../dist/mission.js';
+import {createCast} from '../dist/cast.js';
+import { makeViewProp } from "../dist/viewprop.js";
+import { createSetpiece } from "../dist/setpiece.js";
+import { installCinema } from "../dist/cinema.js";
+import { installWater } from "../dist/water.js";
+import { createEffects } from "../dist/effects.js";
+import { visibleContact } from "../dist/visible_contact.js";
+const installScans=async()=>null;
+import { createSoundscape } from "../dist/soundscape.js";
+const read = f=>readFileSync(new URL('../dist/'+f,import.meta.url),'utf8');
+const html=read('index.html'),css=read('screen.css'),main=read('main.js');
+const ownModules={};
+for(const [,source] of main.matchAll(/^import\s*\{[^}]+\}\s+from\s+['"](\.\/.+?)['"]/gm)){
+  Object.assign(ownModules,await import(new URL('../dist/'+source,import.meta.url)));
+}
+const {buildWorld}=ownModules;
+const recordedAssets = [];
+class StubTextureLoader {
+  load(url,done){
+    if(url?.startsWith('file:')){
+      const path=fileURLToPath(url);assert(existsSync(path),'missing local texture: '+path);recordedAssets.push(path);
+    }
+    const t=new realThree.Texture();if(done)done(t);return t;
+  }
+}
+class StubRenderer {
+  constructor(){this.domElement=new Stub('canvas');this.shadowMap={};this.capabilities={getMaxAnisotropy:()=>4};this.renders=0;}
+  setPixelRatio(n){this.dpr=n;}
+  setSize(w,h){this.w=w;this.h=h;}
+  clearDepth(){}
+  render(scene,camera){assert(Number.isFinite(camera.aspect)&&camera.aspect>0);this.renders++;}
+}
+const T={...realThree,TextureLoader:StubTextureLoader,WebGLRenderer:StubRenderer};
+class Stub {
+  constructor(id=''){
+    this.id=id; this.hidden=false;this.dataset={};this.style={};this.disabled=false;this.textContent='';
+    this.listeners={};this.children=[];this.captures=new Set();this.classes=new Set();
+    this.classList={add:x=>this.classes.add(x),remove:x=>this.classes.delete(x),
+      toggle:(x,v)=>v?this.classes.add(x):this.classes.delete(x),contains:x=>this.classes.has(x)};
+  }
+  addEventListener(k,fn){(this.listeners[k]??=[]).push(fn);}
+  emit(k,e={}){for(const fn of this.listeners[k]||[])fn({type:k,target:this,currentTarget:this,preventDefault(){},stopPropagation(){},...e});}
+  querySelector(name){return this.part??=new Stub(name);}
+  prepend(a){this.children.unshift(a);}
+  append(a){this.children.push(a);}
+  setPointerCapture(id){this.captures.add(id);}
+  hasPointerCapture(id){return this.captures.has(id);}
+  releasePointerCapture(id){this.captures.delete(id);}
+  getContext(){return new Proxy({createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}}),
+    measureText:s=>({width:10*s.length})},{get:(t,k)=>t[k]||(()=>{})});}
+  setAttribute(k,v){this[k]=v;}
+}
+function run({touch=true,locked=true,width=390,height=844,quiet=false,hz=60,webgl=true}={}){
+  const document=new Stub('document'),window=new Stub('window'),nodes={};
+  document.body=new Stub('body');
+  for(const tag of html.match(/<[^>]*?\sid="[^"]+"[^>]*>/g)||[]){
+    const id=tag.match(/\sid="([^"]+)"/)[1];const el=new Stub(id);el.hidden=/\shidden\b/.test(tag);nodes[id]=el;
+  }
+  const $=id=>nodes[id];
+  document.getElementById=$;document.createElement=k=>new Stub(k);document.pointerLockElement=null;globalThis.document=document;
+  document.exitPointerLock=()=>{document.pointerLockElement=null;document.emit('pointerlockchange')};
+  if(locked)$('world').requestPointerLock=()=>{document.pointerLockElement=$('world');document.emit('pointerlockchange');return Promise.resolve();};
+  let callback=null,ms=2026,exception;
+  const env={
+    ...ownModules,console:{...console,error:e=>{exception=e}},T:{...T},buildWorld,createMission,createCast,makeViewProp,createSetpiece,installCinema,installWater,installScans,createEffects,visibleContact,createSoundscape,
+    document,navigator:{maxTouchPoints:touch?5:0},window,
+    matchMedia:q=>({matches:q.includes('coarse')?touch:q.includes('reduced-motion')?quiet:false}),
+    innerWidth:width,innerHeight:height,devicePixelRatio:3,
+    requestAnimationFrame:fn=>{callback=fn;return 1},cancelAnimationFrame:()=>{},
+    performance:{now:()=>ms},Math,URL,Float32Array,Date,setTimeout,clearTimeout,
+  };
+  if(!webgl)env.T.WebGLRenderer=class{constructor(){throw Error('missing WebGL')}};
+  Object.assign(window,env);
+  const app=vm.createContext(env);
+  const runnable=main.replace(/^import .*?;\s*$/gm,'').replaceAll('import.meta.url',JSON.stringify(new URL('../dist/main.js',import.meta.url).href));
+  new vm.Script(runnable+'\nthis.inspect=()=>({mode,player,input,mission,sceneWorld,renderer,camera,cast,energy,reloading,hitFlash,scene,gait,lean,viewScene,viewCam});',{filename:'main.js'}).runInContext(app);
+  const get=()=>env.inspect();
+  if(webgl&&exception)throw exception;
+  const step=(n=1)=>{for(let i=0;i<n;i++){if(!callback)throw Error('No active callback');const f=callback;callback=null;ms+=1000/hz;f(ms);}};
+  const wait=t=>step(Math.ceil(t*hz));
+  const click=id=>{assert(!$(id).hidden&&!$(id).disabled,id+' disabled');$(id).emit('click');};
+  const evt=(pointerId,clientX,clientY,pointerType='touch',button=0)=>({pointerId,clientX,clientY,pointerType,button,buttons:1});
+  const down=(id,p,x=0,y=0,type,button)=>$(id).emit('pointerdown',evt(p,x,y,type,button));
+  const drag=(p,x,y,type)=>window.emit('pointermove',evt(p,x,y,type));
+  const up=(p,type='touch',kind='pointerup')=>{window.emit(kind,{pointerId:p,pointerType:type,buttons:0});};
+  const key=(code,hold=true)=>document.emit(hold?'keydown':'keyup',{code});
+  const rotate=(w,h)=>{app.innerWidth=w;app.innerHeight=h;window.emit('resize');};
+  const start=()=>{step();click('start');step(3);assert.equal(get().mode,'play');assert.equal($('hud').hidden,false);};
+  return {$,get,down,drag,up,document,window,key,step,wait,click,rotate,start,hz};
+}
+test('offline asset references / matching HUD endpoints',()=>{
+  for(const m of main.matchAll(/\$\('([^']+)'\)/g))assert(html.includes('id="'+m[1]+'"'),'missing '+m[1]);
+  assert.match(css,/\[hidden\]\{display:none!important/);
+  assert.match(css,/#hud\s*\{pointer-events:none/);assert.match(css,/#hud button\s*\{pointer-events:auto/);
+  assert.match(css,/touch-action:none/);
+  for(const f of [...main.matchAll(/from\s+['"]\.\/(.+?)['"]/g)])assert(read(f[1]).length>0);
+});
+test('graceful startup without WebGL2',()=>{
+  const {$}=run({webgl:false});assert.equal($('start').disabled,true);assert.match($('state').textContent,/WebGL/i);
+});
+test('lost graphics context stops play and clears active pointers',()=>{
+  const {start,get,$,down,drag,step}=run();start();
+  down('stick',10,82,722);drag(10,82,680);down('fire',11,302,750);step();
+  let handled=false;
+  get().renderer.domElement.emit('webglcontextlost',{preventDefault(){handled=true;}});
+  assert(handled);assert.equal(get().mode,'title');
+  assert.equal($('cover').hidden,false);assert.equal($('start').disabled,true);
+  assert.match($('state').textContent,/reload|restart/i);assert($('hud').hidden);
+  assert.equal(get().input.move,null);assert.equal(get().input.fire,false);
+  assert(!$('fire').classes.has('held'));
+});
+test('canceled press is not applied between frames and cannot leak across replay',()=>{
+  const {start,get,$,down,up,click,step,wait}=run({hz:24});start();
+  down('fire',5,310,730);up(5,'touch','pointercancel');step(3);assert.equal(get().energy,8);
+  down('fire',6,303,708);click('menu');assert.equal(get().mode,'pause');
+  click('reset');wait(.5);assert.equal(get().mode,'play');
+  assert.equal(get().energy,8);assert.equal(get().player.z,6);
+  assert.equal(get().mission.state.cleared,0);assert(!$('fire').classes.has('held'));
+});
+test('animated rigs have finite transforms and leave the central HUD clear through rotation',()=>{
+  const {start,get,down,up,rotate,step}=run();start();
+  const center=new T.Vector2(0,0),ray=new T.Raycaster();
+  const seen=new Set();
+  for(const [w,h] of [[320,568],[390,844],[844,390],[768,1024],[1024,768],[1366,768]]){
+    rotate(w,h);step(2);
+    down('fire',17,w-80,h-88);
+    for(let i=0;i<7;i++){
+      step();const {scene,viewScene,viewCam}=get();
+      scene.updateMatrixWorld(true);viewScene.updateMatrixWorld(true);viewCam.updateMatrixWorld(true);
+      assert(Math.abs(viewCam.aspect-w/h)<1e-9);
+      ray.setFromCamera(center,viewCam);
+      assert(!ray.intersectObjects(viewScene.children,true).some(({object})=>object.visible&&object.material.opacity>.95),
+        'foreground model covers the center at '+w+'x'+h);
+      for(const target of [scene,viewScene])target.traverseVisible(o=>{
+        if(!o.isMesh)return;
+        assert(o.matrixWorld.elements.every(Number.isFinite));
+        if(o.isSkinnedMesh){
+          seen.add(o.skeleton.uuid);o.skeleton.update();
+          assert(o.skeleton.boneMatrices.every(Number.isFinite));
+        }
+      });
+    }
+    up(17);
+  }
+  assert(seen.size>=3,'must inspect all three actors');
+});
+test('independent overlapping move + aim + fire, pointer cancellation and rotation',()=>{
+  const {start,get,$,down,drag,up,step,wait,window,rotate}=run();start();
+  const g=get();
+  down('stick',10,77,678);drag(10,77,613);
+  down('world',21,231,400);drag(21,256,410);
+  down('fire',32,312,727);drag(32,335,708);
+  wait(.28);
+  assert(g.player.z<5.1);assert(g.player.heading<-.1);assert(g.player.tilt>0);
+  assert(get().energy<8);assert.equal(get().input.fire,true);assert($('fire').classes.has('held'));
+  up(21,'touch','pointercancel');assert.equal(get().input.look,null);assert(get().input.move&&get().input.fire);
+  up(32,'touch','lostpointercapture');assert.equal(get().input.fire,false);assert(get().input.move);assert(!$('fire').classes.has('held'));
+  const z=g.player.z;step(8);assert(g.player.z<z-.2);
+  up(10);const stop=g.player.z;wait(.4);assert.equal(g.player.z,stop);
+  rotate(844,390);step();assert(Math.abs(get().camera.aspect-844/390)<1e-9);
+  down('fire',6,680,265);down('stick',7,79,256);window.emit('blur');
+  assert.equal(g.input.move,null);assert.equal(g.input.fire,false);assert(!$('fire').classes.has('held'));
+});
+test('tap wholly between frames still acknowledges one action',()=>{
+  const {start,get,down,up,step}=run({hz:30});start();
+  down('fire',2,303,690);up(2);step(2);assert.equal(get().energy,7);
+});
+test('keyboard release, pause, resume and reacquired pointer look',()=>{
+  const {start,document,get,key,click,wait,$}=run({touch:false,width:992,height:580});start();
+  key('KeyW');wait(.25);const z=get().player.z;key('Escape');assert.equal(get().mode,'pause');
+  const elapsed=get().mission.state.elapsed;wait(1.2);assert.equal(elapsed,get().mission.state.elapsed);
+  assert.equal(get().player.z,z);assert.equal(get().input.keys.size,0);
+  click('retry');wait(.2);assert.equal(get().player.z,z);
+  assert.equal(document.pointerLockElement?.id,'world');
+  const heading=get().player.heading;document.emit('mousemove',{movementX:51,movementY:7});assert.notEqual(get().player.heading,heading);
+  assert.equal($('end').hidden,true);
+});
+for(const touch of [true,false])test('mouse aiming when pointer lock unsupported: '+(touch?'hybrid':'desktop'),()=>{
+  const {start,down,drag,up,get,document}=run({touch,locked:false,width:1200,height:685});
+  start();const h=get().player.heading;
+  down('world',3,400,245,'mouse');drag(3,458,237,'mouse');document.emit('mousemove',{clientX:458,clientY:237,movementX:58,movementY:-8,buttons:1});
+  up(3,'mouse');assert.notEqual(get().player.heading,h);assert(!get().input.fire);
+});
+test('all route targets have traversable approaches with native collision and all textures resolve',()=>{
+  const {get,start}=run();start();const {open,ground}=get().sceneWorld;
+  for(let z=6;z> -72;z-=.20)for(let x of [-.24,0,.24]){
+    assert(open(x,z),'walkable '+x+','+z);assert(Number.isFinite(ground(x,z)));
+  }
+  for(let x=0;x<3.5;x+=.1)for(const z of [-39.76,-40,-40.24]) assert(open(x,z));
+  assert(recordedAssets.length>=5);
+});
+// Deterministic playthrough fixture. The only writes to the application are
+// button, drag, key and resize events; no teleports, HP changes or mission.hit()
+// calls. Coordinates below belong solely to the fictional White Silt stage.
+function playthrough(settings,verifyRetries=false) {
+  const session=run(settings), {get,step,wait,start,click,$,down,drag,up,key,document,hz}=session;
+  const touch=settings.touch;start();
+  const stages=new Set(),waves=new Set(),status=new Set(),ids=new Set(),finished=new Set();
+  const heading=a=>Math.atan2(Math.sin(a),Math.cos(a));
+  const p=get().player,s=get().mission.state;
+  const observe=()=>{
+    stages.add(s.stage);waves.add(s.wave);status.add(s.phase);
+    const live=s.actors.filter(a=>a.hp>0);
+    assert(live.length<=3);
+    for(const a of live)ids.add(a.id);
+    assert(get().cast.hitMeshes.length===live.length);
+    assert(Number.isFinite(p.x+p.z+p.heading+p.tilt+p.h));
+    assert(get().sceneWorld.open(p.x,p.z));
+    assert.ok((get().scene.getObjectByName('Cryosilt / loose powder, clinker and enamel')?.geometry.instanceCount??0)<=112);
+    assert(s.hp>=0&&s.hp<=s.maxHp);
+    return live;
+  };
+  const turn=(x,z,y)=>{
+    const delta=heading(Math.atan2(p.x-x,p.z-z)-p.heading);
+    const tilt=y==null?0:Math.atan2(y-p.h,Math.hypot(x-p.x,z-p.z));
+    // One stroke per test step; no bypassing the events used by players.
+    if(touch){
+      const dx=Math.max(-90,Math.min(90,-delta/(.0029*1.11)));
+      const dy=Math.max(-60,Math.min(60,(p.tilt-tilt)/(.00265*1.11)));
+      down('world',1,221,213);drag(1,221+dx,213+dy);up(1);
+    }else document.emit('mousemove',{movementX:-delta/.0029,movementY:(p.tilt-tilt)/.00265});
+    return Math.abs(delta)<.15;
+  };
+  let oldFire=false,oldMove=false,oldUse=false,interrupted=false,canceled=false;
+  const pad=(name,id,wanted,previous,code)=>{
+    if(wanted===previous)return wanted;
+    if(touch){
+      if(wanted){
+        down(name,id,68,241);
+        if(name==='stick')drag(id,68,202);
+      }else up(id);
+    }else key(code,wanted);
+    return wanted;
+  };
+  for(let i=0;i<hz*125;i++){
+    const live=observe();
+    if(get().mode==='win')break;
+    assert.equal(get().mode,'play',s.stage+' '+s.objective);
+    if(verifyRetries&&s.checkpoint>0&&!finished.has(s.checkpoint)){
+      const checkpoint=s.checkpoint;
+      finished.add(checkpoint);
+      for(const id of [1,2,3,4])up(id);oldFire=oldMove=oldUse=false;
+      if(s.stage==='cross'){
+        turn(0,-71.4);oldMove=pad('stick',3,true,oldMove,'KeyW');wait(2);oldMove=pad('stick',3,false,oldMove,'KeyW');
+      }
+      wait(95);assert.equal(get().mode,'fail');assert.equal(s.hp,0);
+      assert.match($('retry').textContent,/RETRY/i);
+      click('retry');step(4);assert.equal(s.checkpoint,checkpoint);assert.equal(s.hp,100);
+      assert.equal(s.cleared,checkpoint===1?3:9);
+      assert.equal(p.z,checkpoint===1?-14:-40);
+      assert.equal(get().input.fire,false);assert.equal(get().input.working,false);
+      continue;
+    }
+    const contact=live.find(a=>Math.hypot(a.x-p.x,a.z-p.z)<17.8);
+    let fire=false,move=false,use=false;
+    if(contact){
+      turn(contact.x,contact.z,get().sceneWorld.ground(contact.x,contact.z)+1.18);
+      fire=true;
+    }else if(s.prompt){
+      if(!$('use').hidden)use=true;
+      if(s.progress>.18&&!interrupted){
+        interrupted=true;
+        click('menu');assert.equal(get().mode,'pause');
+        const hold=s.progress,elapsed=s.elapsed;
+        wait(.68);assert.equal(hold,s.progress);assert.equal(s.elapsed,elapsed);
+        click('retry');oldMove=oldFire=oldUse=false;step(2);
+        assert.equal(s.progress,0);continue;
+      }
+      if(touch&&interrupted&&!canceled&&s.progress>.29){
+        canceled=true;up(4,'touch','pointercancel');oldUse=false;step(2);
+        assert.equal(s.progress,0);continue;
+      }
+    }else if(s.stage!=='charge') {
+      let [x,z]=s.phase===0?[0,-14.4]:s.phase===1?[1.5,-40]:[0,-71.4];
+      if(s.phase===1&&p.z>-33)x=0;
+      move=turn(x,z)&&Math.hypot(p.x-x,p.z-z)>.09;
+    }
+    oldFire=pad('fire',2,fire,oldFire,'KeyF');oldMove=pad('stick',3,move,oldMove,'KeyW');
+    oldUse=pad('use',4,use,oldUse,'KeyE');
+    step();
+  }
+  assert.equal(get().mode,'win',JSON.stringify({p,stage:s.stage,where:s.target,objective:s.objective,cleared:s.cleared}));
+  assert(Math.hypot(p.x,p.z+71.4)<=1.45,'must reach the actual cage threshold');
+  assert.equal(s.cleared,15);assert.equal(ids.size,15);assert.deepEqual([...waves],[1,2,3,4,5]);assert.deepEqual([...status],[0,1,2]);
+  assert(stages.has('charge')&&stages.has('gate')&&stages.has('done'));
+  assert(interrupted&&(!touch||canceled));
+  assert.equal($('hud').hidden,true);assert.equal($('end').hidden,false);assert.equal($('reset').hidden,true);
+  assert.match($('retry').textContent,/PLAY AGAIN/i);
+  click('retry');step(3);assert.equal(get().mode,'play');assert.equal(s.checkpoint,0);assert.equal(p.z,6);assert.equal(s.cleared,0);assert.equal(s.actors.length,3);
+}
+for(const opts of [
+ {touch:true,width:390,height:844,hz:30},
+ {touch:true,width:844,height:390,hz:60,quiet:true},
+ {touch:false,width:1366,height:768,hz:60},
+ {touch:true,width:360,height:720,hz:24,retry:true}
+])test('inputs only: full campaign, all 15 cast contacts and replay '+JSON.stringify(opts),()=>playthrough(opts,opts.retry));
+
+test('camera gait follows ground movement, stops against a wall and obeys reduced motion',()=>{
+ const normal=run({touch:false,width:960,height:540,hz:60});
+ normal.start();normal.key('KeyD');normal.wait(.33);
+ assert.ok(normal.get().gait>.68,'gait only after moving');
+ assert.ok(normal.get().lean>.50,'motion-coupled lean');
+ normal.wait(2);
+ const x=normal.get().player.x;
+ normal.wait(.34);
+ assert.ok(Math.abs(x-normal.get().player.x)<.005,'genuine wall stop');
+ assert.ok(normal.get().gait<.05,'no walk-in-place bob');
+ normal.key('KeyD',false);
+ const reduced=run({touch:true,width:390,height:844,hz:30,quiet:true});
+ reduced.start();reduced.down('stick',1,50,720);reduced.drag(1,52,680);reduced.wait(.5);
+ assert.ok(reduced.get().player.z<5);assert.equal(reduced.get().gait,0);assert.equal(reduced.get().lean,0);
+});

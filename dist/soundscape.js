@@ -1,0 +1,441 @@
+// WHITE SILT / The wash, heard from inside the suit.
+// One small local bank avoids codec delays, network fetching and loop padding.
+// Credits for the location recordings are in assets/sfx/CREDITS.txt.
+import {clips} from './assets/sfx/bank.js';
+
+const clamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(hi,x));
+const STEPS=[7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+const INDEX_SHIFT=[-1,-1,-1,-1,2,4,6,8];
+const MAX_ONESHOTS=12;
+const relay={x:-2.2,z:-14}, breaker={x:3.9,z:-40}, lift={x:0,z:-71};
+// Same hot plenum as the furnace light in cinema.js, NOT the breaker.
+const heater={x:5.38,z:-38.44};
+function smooth(a,b,x){
+  const u=clamp((x-a)/(b-a));
+  return u*u*(3-2*u);
+}
+// The long wall opens onto the wash. The two concrete end caps start at
+// x=3.4, z=-40±3.04. Fade around a corner rather than gating at a boundary.
+function blockedByEnd({x,z}){
+  if(Math.abs(z+40)<2.92)return 0;
+  const wall=-40+Math.sign(z+40)*3.04;
+  const along=clamp((wall-heater.z)/(z-heater.z));
+  const atWall=heater.x+(x-heater.x)*along;
+  return smooth(2.92,3.65,Math.abs(z+40))*smooth(2.65,4.1,atWall);
+}
+function decode(ctx,[rate,code]){
+  const data=atob(code), b=ctx.createBuffer(1,data.length*2,rate);
+  const out=b.getChannelData(0);
+  let sample=0,k=16;
+  for(let i=0;i<out.length;i++){
+    const bits=(data.charCodeAt(i>>1)>>(4*(i&1)))&15;
+    const step=STEPS[k];
+    const diff=(step>>3)+(bits&4?step:0)+(bits&2?step>>1:0)+(bits&1?step>>2:0);
+    sample=clamp(sample+(bits&8?-diff:diff),-32768,32767);
+    k=clamp(k+INDEX_SHIFT[bits&7],0,88);
+    out[i]=sample/32768;
+  }
+  return b;
+}
+// A short hard-walled reflection vs a spacious, darker double return off
+// the quarry. Both are shared across voices, never rebuilt by a shot.
+function impulse(ctx,small){
+  const sr=ctx.sampleRate;
+  const b=ctx.createBuffer(2,Math.round((small?.182:.612)*sr),sr);
+  let seed=small?8723:8341;
+  for(let ch=0;ch<2;ch++){
+    const d=b.getChannelData(ch);
+    let lp=0,rms=0;
+    const onset=Math.round((small?.009:.053)*sr);
+    for(let i=onset;i<d.length;i++){
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+      lp+=(seed/2147483648-1-lp)*(small?.44:.25);
+      const t=(i-onset)/sr;
+      const a=lp*Math.exp(-t/(small?.04:.134))*Math.min(1,t*100);
+      d[i]=a;rms+=a*a;
+    }
+    const scale=(small?.50:.39)/Math.sqrt(rms);
+    for(let i=onset;i<d.length;i++)d[i]*=scale;
+    for(const [ms,g] of (small?[[8,.35],[17,-.26],[31,.20]]:[[68,.27],[114,-.15],[167,.095]]))
+      d[Math.round((ms+ch*(small?2.9:9.8))*.001*sr)]+=g;
+  }
+  return b;
+}
+
+function surface({x,z}){
+  if((x>2.1&&Math.abs(z+40)<3.12)||(z<-70.3&&Math.abs(x)<2.12))return 'floor';
+  // Follow the bent tyre ruts in world.js and the melt pool in water.js.
+  const rut=Math.abs(x-.39*Math.sin(z*.18)-.19*Math.cos(z*.26));
+  if(Math.abs(rut-.86)<.296||((x+1.55)/.55)**2+((z-1.05)/.87)**2<1)return 'slush';
+  if(rut>1.68||Math.cos(z*.83+x*1.6)+Math.sin(z*.29)>.85)return 'frost';
+  return 'rock';
+}
+function createGraph(ctx){
+  const buffer=new Map();
+  function audio(key){
+    if(!buffer.has(key))buffer.set(key,decode(ctx,clips[key]));
+    return buffer.get(key);
+  }
+  const now=()=>ctx.currentTime;
+  function volume(value,to){
+    const node=ctx.createGain();node.gain.value=value;
+    if(to)node.connect(to);
+    return node;
+  }
+  function pan(x){
+    if(!ctx.createStereoPanner)return volume(1);
+    const node=ctx.createStereoPanner();node.pan.value=x;return node;
+  }
+  const main=volume(0,ctx.destination);
+  // Linear below the knee; a bounded ceiling even on simultaneous events.
+  const ceiling=ctx.createWaveShaper(),curve=new Float32Array(2049);
+  for(let i=0;i<curve.length;i++){
+    const x=i/1024-1,mag=Math.abs(x);
+    curve[i]=Math.sign(x)*(mag<.56?mag:.56+.30*Math.tanh((mag-.56)/.30));
+  }
+  ceiling.curve=curve;ceiling.connect(main);
+  const fx=volume(1,ceiling),ambience=volume(1,ceiling);
+  function send(small){
+    const level=volume(small?0:.28);
+    if(ctx.createConvolver){
+      const ir=ctx.createConvolver();ir.normalize=false;ir.buffer=impulse(ctx,small);
+      fx.connect(level);level.connect(ir);ir.connect(ceiling);
+    }
+    return level;
+  }
+  const yard=send(false),room=send(true),voices=new Set(),loops=[];
+  // Diffuse, low-mid return from the metal enclosure. Reuse the short room
+  // impulse and a single resonator for the life of the graph, even on resume.
+  const body=ctx.createConvolver?ctx.createBiquadFilter():null;
+  if(body){
+    body.type='bandpass';body.frequency.value=209;body.Q.value=.82;
+    body.connect(room);
+  }
+  function gainTo(param,target,time=.056){
+    param.setTargetAtTime(target,now(),time);
+  }
+  function silence(node){
+    const time=now();
+    node.gain.cancelScheduledValues(time);
+    node.gain.setTargetAtTime(0,time,.005);
+  }
+  function retire(rec){
+    silence(rec.vol);
+    try{rec.src.stop(now()+.021)}catch{}
+    voices.delete(rec);
+  }
+  function clip(key,level,panAt=0,speed=1,priority=1,delay=0,lowpass=0,endPan=null){
+    const time=now();
+    if(level<.003)return;
+    if(voices.size>=MAX_ONESHOTS){
+      let oldest;
+      for(const v of voices){
+        if(!oldest||v.priority<oldest.priority)oldest=v;
+      }
+      if(oldest.priority>priority)return;
+      retire(oldest);
+    }
+    const src=ctx.createBufferSource(),vol=volume(level),pos=pan(panAt);
+    src.buffer=audio(key);src.playbackRate.value=speed;
+    const at=time+delay;
+    let filter;
+    if(lowpass>0){
+      filter=ctx.createBiquadFilter();filter.type='lowpass';
+      filter.frequency.value=lowpass;filter.Q.value=-2;
+      src.connect(filter);filter.connect(vol);
+    }else src.connect(vol);
+    vol.connect(pos);pos.connect(fx);
+    if(pos.pan&&endPan!=null){
+      pos.pan.setValueAtTime(panAt,at);
+      pos.pan.linearRampToValueAtTime(endPan,at+.165);
+    }
+    const rec={src,vol,priority};voices.add(rec);
+    src.onended=()=>{
+      voices.delete(rec);src.disconnect();filter?.disconnect();vol.disconnect();pos.disconnect();
+    };
+    src.start(at);
+  }
+  function loop(key,speed,panAt,offset,sendTo=null){
+    const src=ctx.createBufferSource(),vol=volume(0),pos=pan(panAt),tone=ctx.createBiquadFilter();
+    tone.type='lowpass';tone.frequency.value=3500;tone.Q.value=-2;
+    src.buffer=audio(key);src.playbackRate.value=speed;src.loop=true;
+    src.connect(tone);tone.connect(vol);vol.connect(pos);pos.connect(ambience);
+    if(sendTo)vol.connect(sendTo);
+    src.onended=()=>{src.disconnect();tone.disconnect();vol.disconnect();pos.disconnect()};
+    src.start(now(),offset);
+    loops.push({src,vol,pos,tone});
+  }
+  function start(){
+    if(loops.length)return;
+    loop('drift',.961,-.69,0);loop('drift',1.036,.69,5.7);
+    loop('fan',.91,0,0,body);
+  }
+  function stop(){
+    for(const v of voices)retire(v);
+    for(const L of loops){silence(L.vol);L.src.stop(now()+.026)}
+    loops.length=0;
+  }
+  function beds(t,indoors,generator,pitch,bearing,opening,cutoff){
+    if(!loops.length)return;
+    const [l,r,m]=loops;
+    // Roll off the top octave first. Outside the wind is wide; under the
+    // roof its remaining presence comes from the open side of the bay.
+    const front=.5+.27*Math.sin(t*.71+.56*Math.sin(t*.33))+.23*Math.cos(t*1.18);
+    const sweep=.13*Math.sin(t*.91)+.061*Math.cos(t*1.89);
+    const wet=(1-.75*indoors)*(.78+.36*front);
+    const tone=(.82+.31*front)*Math.pow(.117,indoors);
+    gainTo(l.vol.gain,.072*wet*(1+sweep),.135);
+    gainTo(r.vol.gain,.068*wet*(1-sweep),.16);
+    gainTo(l.tone.frequency,5620*tone,.10);gainTo(r.tone.frequency,5090*tone,.10);
+    if(l.pos.pan){
+      const width=.69-.415*indoors;
+      gainTo(l.pos.pan,opening-width,.108);gainTo(r.pos.pan,opening+width,.108);
+    }
+    gainTo(m.vol.gain,generator,.131);gainTo(m.src.playbackRate,pitch,.23);
+    gainTo(m.tone.frequency,cutoff,.096);
+    if(m.pos.pan)gainTo(m.pos.pan,bearing,.108);
+    gainTo(yard.gain,.29-indoors*.251,.088);gainTo(room.gain,.47*indoors,.076);
+  }
+  function audible(active){
+    main.gain.cancelScheduledValues(now());
+    gainTo(main.gain,active?.94:0,active?.015:.008);
+  }
+  return {clip,start,stop,beds,audible};
+}
+
+export function createSoundscape({muted=false,contextFactory=null}={}){
+  let ctx,graph,playing=false,disposed=false,hidden=false;
+  let prev=null,actors=new Map(),nextStep=.36,foot=-1,lastSpeed=0,sinceTick=0;
+  let nextAir=3.3,effort=0,breath=0,elapsed=0,listener={x:0,z:6,heading:0};
+  let nextTurn=0,fabricCooldown=0,lastPass=0;
+  const variants=new Map();
+  const doc=globalThis.document;
+  let observer=false;
+  function choose(kind,n=3){
+    let v=Math.floor(Math.random()*n);
+    if(variants.get(kind)===v)v=(v+1+Math.floor(Math.random()*(n-1)))%n;
+    variants.set(kind,v);
+    return kind+v;
+  }
+  function audible(){return !!graph&&playing&&!hidden&&!muted&&!disposed}
+  function visibility(){
+    hidden=!!doc?.hidden;
+    graph?.audible(audible());
+    if(!hidden&&playing&&!muted)unlock();
+  }
+  function unlock(){
+    try{
+      if(!ctx){
+        const AC=globalThis.AudioContext||globalThis.webkitAudioContext;
+        if(!contextFactory&&!AC)return false;
+        ctx=contextFactory?contextFactory():new AC();
+      }
+      if(ctx.state==='suspended'||ctx.state==='interrupted')ctx.resume?.()?.catch?.(()=>{});
+      if(!graph)graph=createGraph(ctx);
+      if(!observer&&doc?.addEventListener){
+        doc.addEventListener('visibilitychange',visibility);
+        observer=true;
+      }
+      graph.start();graph.audible(audible());
+      return true;
+    }catch{
+      // A disabled audio device must never block starting a mission.
+      try{ctx?.close?.()?.catch?.(()=>{})}catch{}
+      graph=ctx=null;
+      return false;
+    }
+  }
+  function start(reset=false){
+    if(disposed)return false;
+    if(reset){
+      prev=null;actors.clear();variants.clear();nextStep=.36;foot=-1;
+      sinceTick=elapsed=lastSpeed=effort=breath=nextTurn=fabricCooldown=lastPass=0;
+      nextAir=3.3;graph?.stop();
+    }
+    hidden=!!doc?.hidden;playing=true;
+    return !muted&&!hidden&&unlock();
+  }
+  function stop(reason){
+    if(disposed)return;
+    const terminal=audible()&&(reason==='win'||reason==='fail');
+    playing=false;graph?.stop();
+    if(terminal)graph.clip(reason==='win'?'lift':'lost',.61,0,1,6);
+    else graph?.audible(false);
+  }
+  function setMuted(on){
+    muted=!!on;
+    if(muted){graph?.audible(false);graph?.stop()}
+    else if(playing&&!hidden)unlock();
+  }
+  function dispose(){
+    if(disposed)return;
+    stop();disposed=true;
+    if(observer)doc?.removeEventListener?.('visibilitychange',visibility);
+    try{ctx?.close?.()?.catch?.(()=>{})}catch{}
+    ctx=graph=null;actors.clear();variants.clear();
+  }
+  function pan(x,z){
+    const a=listener.heading||0,dx=x-listener.x,dz=z-listener.z;
+    return .94*(dx*Math.cos(a)-dz*Math.sin(a))/Math.max(.75,Math.hypot(dx,dz));
+  }
+  function distance(p){return Math.hypot(listener.x-p.x,listener.z-p.z)}
+  function spatial(key,at,gain,speed=1,priority=1,delay=0){
+    const d=distance(at);
+    const rolloff=1/(1+.075*d+.003*d*d);
+    const dark=d<2.6?0:Math.max(1560,9400/(1+d*.156));
+    graph.clip(key,gain*rolloff,pan(at.x,at.z),speed,priority,delay,dark);
+  }
+  function cue(kind='shot',placed){
+    if(!audible())return;
+    if(kind==='shot')graph.clip(choose('arc'),.79,.045,.952+Math.random()*.086,5);
+    if(kind==='hit'){
+      if(placed)spatial(choose('chip'),placed,.57,.94+Math.random()*.15,4,.036);
+      else graph.clip(choose('chip'),.30,0,1,4,.035);
+    }
+    if(kind==='surface'&&placed){
+      const ice=placed.surface==='ground'&&(Math.abs(placed.x)>1.42||surface(placed)==='slush');
+      spatial(choose(ice?'spray':'talus',2),placed,ice?.37:.45,.91+Math.random()*.16,2,.05);
+    }
+    if(kind==='reset')graph.clip('reset',.30,.165,.935+Math.random()*.073,3);
+  }
+  function foley(dt,p,s){
+    if(!prev)return;
+    const d=Math.hypot(p.x-prev.x,p.z-prev.z);
+    // A checkpoint relocation is not a stride or a sudden stop.
+    if(d>=.8){lastSpeed=nextTurn=0;nextStep=.36;return}
+    const speed=d/Math.max(dt,.001);
+    if(speed>.08){
+      nextStep-=d;
+      if(nextStep<=0){
+        nextStep+=1.185;foot*=-1;
+        const ground=surface(p);
+        const material=ground==='slush'?.88:ground==='floor'?.89:1;
+        const level=(.104+clamp(speed/5)*.127)*material*(.934+.104*Math.random());
+        graph.clip(choose(ground,4),level,foot*.135,.919+.06*clamp(speed/5)+Math.random()*.078,2);
+      }
+    }else if(speed<=.08&&lastSpeed>2){
+      if(fabricCooldown<=0)graph.clip(choose('cloth'),.105,foot*.17,.91,1);
+      fabricCooldown=.38;nextStep=Math.min(nextStep,.55);
+    }
+    const angle=Math.abs(Math.atan2(Math.sin(p.heading-prev.heading),Math.cos(p.heading-prev.heading)));
+    nextTurn+=angle;
+    fabricCooldown-=dt;
+    if(nextTurn>.74&&fabricCooldown<=0){
+      graph.clip(choose('cloth'),.085,(p.heading>prev.heading?-.17:.17),.8+Math.random()*.12,1);
+      nextTurn=0;fabricCooldown=.59;
+    }
+    lastSpeed=speed;
+    const tired=clamp((speed-2.5)/2.6)+clamp(.52-s.hp/Math.max(s.maxHp,1));
+    effort=clamp(effort+(tired>.2?tired*.38:-.24)*dt);
+    breath-=dt;
+    if(effort>.5&&breath<=0){
+      graph.clip(choose('breath'),.067+.040*effort,.06,.94+.09*effort,1);
+      breath=3.7-1.46*effort+Math.random()*.84;
+    }
+  }
+  function castSounds(s,cast){
+    for(const a of s.actors||[]){
+      let old=actors.get(a.id),step;
+      if(cast?.hitMeshes)for(const m of cast.hitMeshes){
+        if(m.userData?.id===a.id){step=m.userData.footstep;break}
+      }
+      if(!old){
+        old={x:a.x,z:a.z,stamp:step,moved:0,wake:a.wake??1,landed:false};
+        actors.set(a.id,old);
+      }
+      const d=distance(a);
+      if(a.hp>0){
+        if(old.wake<.3&&a.wake>=.3&&d<23){
+          spatial(choose('cloth'),a,.30,.90+Math.random()*.18);
+          if(a.entrance==='rise')spatial(choose('frost',4),a,.215,.91,1,.085);
+        }
+        const heavy=a.kind==='heavy',speed=heavy?.82:a.kind==='runner'?1.085:.985;
+        const dx=Math.hypot(a.x-old.x,a.z-old.z);
+        old.moved+=Math.min(.27,dx);
+        const planted=Number.isFinite(step)
+          ? Number.isFinite(old.stamp)&&step>old.stamp
+          : old.moved>=(heavy?.585:a.kind==='runner'?.672:.64);
+        if(planted){
+          if(d<16&&a.wake>.22)
+            spatial(choose(surface(a),4),a,heavy?.18:.131,speed+Math.random()*.06,0);
+          old.moved=0;
+        }
+      }else if(!old.landed&&a.fallen>=.77){
+        old.landed=true;
+        if(d<25)spatial(choose('fall',2),a,.55,a.kind==='heavy'?.86:1.01,3);
+      }
+      old.stamp=step;old.x=a.x;old.z=a.z;old.wake=a.wake??1;
+    }
+    for(const pending of s.shots||[]){
+      spatial(choose('reply'),pending,.66,.928+Math.random()*.117,3);
+      const bearing=pan(pending.x,pending.z);
+      if(pending.hit){
+        graph.clip(choose('impact',2),.45,bearing*.43,.97+Math.random()*.074,4,.032);
+      }else if(elapsed-lastPass>.136){
+        lastPass=elapsed;
+        const dir=bearing<0?-1:1;
+        graph.clip(choose('pass',2),.263,dir*.89,.89+.14*Math.random(),3,.006,0,-dir*.67);
+      }
+    }
+  }
+  function setpieces(s){
+    if(prev){
+      if(s.phase===1&&prev.phase===0)spatial('relay',relay,.59,1,5);
+      if(s.stage==='approach'){
+        if(s.progress>0&&!prev.progress)spatial('lever',breaker,.43,.96,4);
+        if(!s.progress&&prev.progress>0)spatial('lever',breaker,.235,.81,3);
+      }
+      if(s.stage==='charge'){
+        if(prev.stage!=='charge')spatial('prime',breaker,.68,1,5);
+        else if(Math.floor(s.progress*8)>Math.floor(prev.progress*8))
+          spatial('click',breaker,.145+.046*Math.random(),.817+s.progress*.30+Math.random()*.036,3);
+      }
+      if(prev.phase<2&&s.phase===2)spatial('online',breaker,.71,1,5);
+      if(s.stage==='gate'&&prev.stage!=='gate')spatial('clatter',lift,.60,.77,4);
+      if(!prev.open&&s.total>0&&s.cleared>=s.total&&(s.stage==='gate'||s.stage==='done'))
+        spatial('gate',lift,.91,1,6);
+    }
+    if(elapsed>=nextAir){
+      // Changing distance, pitch and side keep the wash from sounding like a
+      // short ambience loop. Nothing is emitted on a wall-clock interval.
+      const r=Math.random();
+      if(distance(heater)<7.3)spatial('hiss',heater,.156*(1-.84*blockedByEnd(listener)),.94+Math.random()*.15);
+      else if(distance(lift)<10.2)spatial('strain',lift,.13,.84+Math.random()*.19);
+      else{
+        const side=r>.5?1:-1;
+        const point={x:side*5,z:listener.z+Math.random()*11-7};
+        spatial(r>.32?'strain':'clatter',point,.125,.73+Math.random()*.29);
+      }
+      nextAir=elapsed+5.4+Math.random()*5.9;
+    }
+  }
+  function update(dt,p,s,cast){
+    if(!playing||disposed||!s||!p||!Number.isFinite(dt))return;
+    listener=p;dt=clamp(dt,0,.25);
+    if(audible()){
+      elapsed+=dt;sinceTick-=dt;
+      if(!prev||sinceTick<=0){
+        const bay=smooth(1.48,3.72,p.x)*(1-smooth(2.82,3.37,Math.abs(p.z+40)));
+        const cage=clamp((-p.z-68.8)*.54)*clamp(2.8-Math.abs(p.x));
+        const machine=distance(lift)<distance(heater)?lift:heater;
+        const power=s.phase>=2?1:s.stage==='charge'?clamp(s.progress||0):0;
+        const near=clamp(1-distance(machine)/13);
+        const furnace=machine===heater;
+        const blocked=furnace?blockedByEnd(p):0;
+        const direct=pan(machine.x,machine.z);
+        const level=furnace?(.113+.079*power)*(1-.69*blocked):.062+.079*power;
+        const cutoff=furnace?340+(1-blocked)*near*near*(4380+940*power):3500;
+        const opening=bay*.58*pan(1.58,-40);
+        graph.beds(elapsed,Math.max(bay,cage*.84),level*near**1.48,
+          .79+.25*power,direct*.74*(1-.6*blocked),opening,cutoff);
+        sinceTick=.082;
+      }
+      foley(dt,p,s);castSounds(s,cast);setpieces(s);
+    }else actors.clear();
+    if(!prev)prev={};
+    prev.x=p.x;prev.z=p.z;prev.heading=p.heading||0;
+    prev.phase=s.phase;prev.stage=s.stage;prev.progress=s.progress;
+    prev.open=s.total>0&&s.cleared>=s.total&&(s.stage==='gate'||s.stage==='done');
+  }
+  return {start,stop,cue,update,setMuted,get muted(){return muted},dispose};
+}

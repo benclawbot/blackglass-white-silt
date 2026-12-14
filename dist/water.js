@@ -1,0 +1,94 @@
+// Limited-resolution planar reflection for one shallow flooded wheel rut.
+// Keep it independent from collision and all mission state.
+export function installWater(T,scene,renderer,world){
+ const no={update(){}};
+ if(!renderer.setRenderTarget || !renderer.getRenderTarget)return no;
+ const x=-1.55,z=1.05,sx=.48,sz=.76;
+ let lo=Infinity,hi=-Infinity;
+ for(let i=0;i<=12;i++)for(let j=0;j<=12;j++){
+  const g=world.ground(x+(i/6-1)*sx,z+(j/6-1)*sz);
+  lo=Math.min(g,lo);hi=Math.max(g,hi);
+ }
+ const y=(hi+lo)/2+.007;
+ const t=new T.WebGLRenderTarget(192,144,{type:T.UnsignedByteType,minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:true,stencilBuffer:false});
+ t.texture.colorSpace=T.LinearSRGBColorSpace;t.texture.generateMipmaps=false;
+ const mirror=new T.PerspectiveCamera(), UV=new T.Matrix4(), raw=new T.Matrix4();
+ const normal=new T.Vector3(0,1,0), plane=new T.Plane(), pos=new T.Vector3(x,y,z);
+ const refpos=new T.Vector3(), target=new T.Vector3(), cameraDir=new T.Vector3(), cameraUp=new T.Vector3();
+ const rotation=new T.Matrix4(), q=new T.Vector4(), cv=new T.Vector4(), lastPos=new T.Vector3(Infinity,Infinity,Infinity), lastDir=new T.Vector3();
+ const inside=new T.Vector3();
+ const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.FrontSide,uniforms:{mirrorMap:{value:t.texture},mapCoord:{value:UV},clock:{value:0},mirrorReady:{value:0}},
+ vertexShader:`uniform mat4 mapCoord;varying vec2 vP;varying vec3 vW;varying vec4 vProjected;
+ void main(){vP=uv*2.-1.;vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vProjected=mapCoord*w;gl_Position=projectionMatrix*viewMatrix*w;}`,
+ fragmentShader:`uniform sampler2D mirrorMap;uniform float clock;uniform float mirrorReady;
+ varying vec2 vP;varying vec3 vW;varying vec4 vProjected;
+ float grain(vec2 p){
+   vec3 h=fract(vec3(p.xyx)*.1031);
+   h+=dot(h,h.yzx+33.33);
+   return fract((h.x+h.y)*h.z);
+ }
+ float sediment(vec2 p){
+   vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+   return mix(mix(grain(i),grain(i+vec2(1,0)),f.x),
+     mix(grain(i+vec2(0,1)),grain(i+vec2(1)),f.x),f.y);
+ }
+ void main(){
+   vec2 bed=vW.xz;
+   float deposits=sediment(bed*vec2(28.,17.));
+   float edge=length(vP*vec2(1.,.97)) + .16*(sediment(bed*8.5)-.5)
+     + .095*(deposits-.5) + .034*sin(16.*vP.y+2.*vP.x);
+   float film=1.-smoothstep(.81,1.,edge);
+   if(film<.007)discard;
+   vec2 q=vProjected.xy/max(.001,vProjected.w);
+   vec2 waves=vec2(sin(vW.z*26.8+clock*.8),cos(vW.x*37.-clock*1.03));
+   float shelf=smoothstep(.58,.90,edge);
+   q+=waves*mix(.00062,.00014,shelf);
+   vec2 d=vec2(mix(.0014,.0042,shelf),.0011);
+   vec2 crop=clamp(q,vec2(.007),vec2(.993));
+   vec3 reflected=texture2D(mirrorMap,crop).rgb*.64;
+   reflected+=(texture2D(mirrorMap,crop+d).rgb+texture2D(mirrorMap,crop-d).rgb)*.18;
+   vec3 mud=mix(vec3(.026,.029,.030),vec3(.054,.058,.057),deposits);
+   float graze=pow(1.-max(.0,normalize(cameraPosition-vW).y),4.);
+   float viewport=smoothstep(.007,.045,min(min(q.x,q.y),1.-max(q.x,q.y)));
+   float s=(.095+graze*.77)*(1.-shelf*.65)*mirrorReady*viewport;
+   vec3 water=mix(mud,reflected,s);
+   // Opaque sediment peeks through the refrozen rim. Keep the rim itself
+   // translucent so the base snow/gravel still shows, never a painted decal.
+   float rim=smoothstep(.70,.94,edge)*smoothstep(.52,.83,deposits);
+   water=mix(water,vec3(.155,.18,.2),rim*.57);
+   gl_FragColor=vec4(water,film*mix(.77,.38,shelf));
+   #include <tonemapping_fragment>
+   #include <colorspace_fragment>
+ }`});
+ const mesh=new T.Mesh(new T.PlaneGeometry(sx*2,sz*2),mat);mesh.rotation.x=-Math.PI/2;mesh.position.copy(pos);mesh.renderOrder=3;scene.add(mesh);
+ let last=-100;
+ return {update(camera,now,quiet,mobile=false){
+  mat.uniforms.clock.value=quiet?0:now;
+  if(camera.position.y<=y+.05)return;
+  inside.copy(pos).project(camera);
+  if(inside.z<-1||inside.z>1.2||Math.abs(inside.x)>1.43||Math.abs(inside.y)>1.50||camera.position.distanceToSquared(pos)>190)return;
+  camera.getWorldDirection(cameraDir);
+  if(now-last<(mobile?.117:.06)&&(last>=0))return;
+  if(now-last<.56&&camera.position.distanceToSquared(lastPos)<.0009&&cameraDir.dot(lastDir)>.9992)return;
+  last=now;lastPos.copy(camera.position);lastDir.copy(cameraDir);
+  rotation.extractRotation(camera.matrixWorld);cameraUp.copy(camera.up).applyMatrix4(rotation).reflect(normal);
+  refpos.copy(camera.position);refpos.y=2*y-refpos.y;
+  target.copy(cameraDir).reflect(normal).add(refpos);
+  mirror.position.copy(refpos);mirror.up.copy(cameraUp);mirror.lookAt(target);
+  mirror.near=camera.near;mirror.far=camera.far;mirror.projectionMatrix.copy(camera.projectionMatrix);mirror.updateMatrixWorld();
+  UV.set(.5,0,0,.5,0,.5,0,.5,0,0,.5,.5,0,0,0,1);
+  UV.multiply(mirror.projectionMatrix).multiply(mirror.matrixWorldInverse);
+  plane.setFromNormalAndCoplanarPoint(normal,pos).applyMatrix4(mirror.matrixWorldInverse);
+  cv.set(plane.normal.x,plane.normal.y,plane.normal.z,plane.constant);
+  const p=mirror.projectionMatrix.elements;
+  q.set((Math.sign(cv.x)+p[8])/p[0],(Math.sign(cv.y)+p[9])/p[5],-1,(1+p[10])/p[14]);
+  const dot=cv.dot(q);if(Math.abs(dot)<.01)return;
+  cv.multiplyScalar(2/dot);
+  p[2]=cv.x;p[6]=cv.y;p[10]=cv.z+1-.005;p[14]=cv.w;
+  mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
+  const previous=renderer.getRenderTarget(), auto=renderer.autoClear;
+  mesh.visible=false;
+  try{renderer.setRenderTarget(t);renderer.autoClear=true;renderer.render(scene,mirror);mat.uniforms.mirrorReady.value=1;}
+  finally{renderer.setRenderTarget(previous);renderer.autoClear=auto;mesh.visible=true;}
+ }};
+}

@@ -1,2 +1,130 @@
-# blackglass-white-silt
-BLACKGLASS: White Silt • A single-player, first-person winter quarry escape for mobile and desktop browsers, built with Three.js and WebGL 2.
+# BLACKGLASS: White Silt
+
+[![White Silt: the quarry approach at the opening of the game](docs/white-silt.jpg)](https://blackglass-white-silt.benclawbot.chatgpt.site/)
+
+[Play White Silt · private preview](https://blackglass-white-silt.benclawbot.chatgpt.site/) · [Run locally](#run-locally) · [Credits](#credits)
+
+An original WebGL 2 first-person game prototype. A recovery crew is stranded in
+an abandoned winter quarry. Reconnect the basin relay, restore the shelter
+breaker, then ride the lift out.
+
+- Three sections, five finite encounters, and 15 opponents.
+- No walk-only victory; the breaker has to be held and the lift route cleared.
+- In-session checkpoints after the relay and shelter.
+- Desktop: WASD, mouse, E to interact, Escape to pause.
+- Touch: left stick, drag the world to look, or hold and drag FIRE to aim while
+  firing. Hold the contextual interaction key at the breaker.
+- Not a remake. No footage, characters, assets or code from Call of Duty are in
+  this game.
+
+## Run locally
+
+From the repository root, serve the static game with Python 3:
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1 --directory dist
+```
+
+Open [localhost:8080](http://127.0.0.1:8080/) in a WebGL 2 browser. No build step, package install or API key is required. All runtime assets and the Three.js modules are in `dist/`. Opening the HTML directly from disk will not serve its ES modules.
+
+## Verification
+
+Run the regression suite from the root with Node.js 24:
+
+```sh
+node --test tests/*.mjs
+```
+
+The suite covers mission progression, input, rendering budgets, scene details and audio. The banner shows the actual V13 title scene rendered with software OpenGL ES. Neither this render nor the tests measure phone performance.
+
+## Credits
+Three.js is bundled under the MIT License; see `dist/vendor/THREE-LICENSE.txt`.
+Terrain textures and environment resources are listed in
+`dist/assets/terrain/CREDITS.md`. Original sound design incorporates CC0 field recordings of winter footsteps, wind, cloth, breath, metalwork, the lift and fan. See [audio credits](dist/assets/sfx/CREDITS.txt). Other model provenance is recorded in the terrain credits.
+
+## Development notes
+
+<details>
+<summary>Earlier builds (V4–V12)</summary>
+
+## Checkpoint V4
+
+Original scene art and sound work: geometry-aware lamp spill, material wear, CC0 photogrammetry terrain, directional sound, planted gait and costume detail. Added frame-time resolution scaling and smoother actor crossings. Verified with 51 automated checks and desktop/portrait native test renders. Target-device performance and visual parity with the reference remain unverified. Owner-only preview.
+
+## Checkpoint V5
+
+Refined walk animation, planted-foot contact, wardrobe silhouettes, pipe wear, cable dressing, lift and pump-house details. The renderer keeps the existing material batches and draw call budget. Earlier checkpoints remain available.
+
+## Checkpoint V6
+
+Terrain-following spindrift and spatial lighting tie the foreground, cast and
+practical lights to the outdoor scene. The reduced-motion setting disables
+the new drifting snow. Earlier checkpoints remain available.
+The quarry has more varied structures, cut-rock benches, and less regular
+snow and slush along the road, without changing the playable route.
+
+## Checkpoint V7
+
+Slower and more coordinated head, body and foot turns; better planted turns
+and stops. Timber sits into the rendered slope, with more varied winter
+silhouettes and softer joins to the snow. Frost and wet sediment break up
+the reflected water's edge. The route and game controls are unchanged.
+
+## Checkpoint V8
+
+Reworked the pump house with a worn apron and drain, louvred ends, markings,
+gutters and braced canopies. The heater, work light and breaker lamp now
+light different surfaces and cast distinct shadows. No route, input or
+mission changes. The previous private checkpoints remain recoverable.
+
+## Checkpoint V9
+
+New original first-person prop art: a slimmer matte silhouette, exposed
+edge wear and a low-profile dark inset replace the bright dial. Clothing,
+faces and goggles have more contrast and grounded contact detail. Distant
+ridges and trees separate into layers, with softer frost near the road.
+The underlying route, interactions, inputs and reduced-motion option remain.
+
+## Checkpoint V10
+
+Continuous smoke columns attach to their vents and curl with the wind;
+spindrift follows banks. Uneven damp aggregate and thaw break up the road.
+A tapered silhouette and a lower portrait framing free up the lower
+right of the phone view. Route, controls and gameplay are unchanged.
+
+## Checkpoint V11
+
+The first-person window now has transparent glass and a taller open frame,
+without changing the camera or controls. Ambient wind quiets inside the pump
+house, and the directional fan and wall filters make the doorway sound
+different from the outdoor route. No new audio downloads.
+
+## Checkpoint V12 — mobile rendering phase 1
+
+- The original scene's sky and surroundings provide prefiltered environment
+  light and reflected highlights. This is a local generated asset; see
+  `dist/assets/terrain/CREDITS.md`. Existing fog, contact shading, weather,
+  interactions and mission remain.
+- Open Graphics before starting or from Pause. **Auto** scales the render
+  buffer under sustained load, leaving simulation and input running. At
+  larger performance drops it also drops extra sky reflections and the
+  optional key shadow. **Low** uses approximate sky and baked shadows at
+  70% of device scale, capped at 0.86× / 0.7 MP on touch. **Medium** keeps
+  sky reflections and baked shadows at 90%, capped at 1.2× / 1.4 MP on touch.
+  **High** keeps sky reflections and may enable one cached 1024² key shadow
+  at up to 1.6× / 2.1 MP on touch. These are caps, not guaranteed sizes.
+- **FPS OFF / ON** enables in-game frame statistics. F3 toggles it on desktop.
+  Exposure and display preferences stay in this browser. GPU memory is not
+  available to the in-game meter. The pressure governor does not read device
+  temperature. The software timing checks do not guarantee handset FPS.
+- No SSAO or added fullscreen effects in this phase.
+
+</details>
+
+## Checkpoint V13 — redesigned foreground art
+
+A visibly slimmer original exterior, rounded clear window, recessed surfaces,
+wear and continuous glove contact. Foreground draw count is unchanged and
+mesh triangles drop from 22,622 to 11,496 at the matched pose. The mission,
+controls, animation timing, and quality settings are unchanged. This is
+fictional non-functional game artwork.

@@ -1,0 +1,31 @@
+WHITE SILT / field recordings & sound design
+
+All borrowed source recordings in bank.js are dedicated to the public domain
+under Creative Commons CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+The credits below are a thank-you to the recordists.
+
+* Thimras — Park ambiences, park_ambience_wind.wav
+  https://opengameart.org/content/park-ambiences
+* Iwan "qubodup" Gabovitch — 4 dry snow steps, 9 wet snow steps, Metal Interactions
+  https://opengameart.org/content/4-dry-snow-steps
+  https://opengameart.org/content/9-wet-snow-steps
+  https://opengameart.org/content/metal-interactions
+* HaelDB — Footsteps Leather, Cloth, Armor (cloth and leather layers)
+  https://opengameart.org/content/footsteps-leather-cloth-armor
+* Kenney — Impact Sounds: footstep_concrete_000–003, impactMining_000,
+  impactMining_001, impactMining_003 and impactSoft_heavy_002.
+  https://kenney.nl/assets/impact-sounds
+* mikeask — Breathing Tired
+  https://opengameart.org/content/breathing-tired
+* Brian MacIntosh (BMacZero) — Mechanical Sounds: rattle1, clank1, lightclunk1
+  https://opengameart.org/content/mechanical-sounds
+* sinny — old elevator door
+  https://opengameart.org/content/old-elevator-door
+* Longor — Airvent Loop
+  https://opengameart.org/content/airvent-loop
+
+Recordings were excerpted, edited, EQ'd, retimed, layered with original
+resonances and noise transients and encoded to mono differential PCM for
+this game. The pressure arcs, ground contacts, incoming effects, interior
+and quarry reflection fields, and story cue arrangements were made for
+White Silt. No sounds from other commercial games are included.

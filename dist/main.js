@@ -1,0 +1,266 @@
+import * as T from './vendor/three.module.min.js';
+import { buildWorld } from './world.js';
+import { createCast } from './cast.js';
+import { createMission } from './mission.js';
+import { makeViewProp } from './viewprop.js';
+import { createSetpiece } from './setpiece.js';
+import { installCinema } from './cinema.js';
+import { installWater } from './water.js';
+import { installScans } from './scanfield.js';
+import { createEffects } from './effects.js';
+import { visibleContact } from './visible_contact.js';
+import { createSoundscape } from './soundscape.js';
+import { createGraphicsControls } from './quality-policy.js';
+import { createRenderBudget } from './render-budget.js';
+const $=id=>document.getElementById(id);
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const canvasHost=$('world'), hud=$('hud'), cover=$('cover'), end=$('end');
+const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
+const quiet=matchMedia('(prefers-reduced-motion:reduce)').matches;
+document.body.classList.toggle('touch',mobile);
+const scene=new T.Scene();
+const camera=new T.PerspectiveCamera(65,1,.065,185);
+const viewScene=new T.Scene();
+const viewCam=new T.PerspectiveCamera(63,1,.035,9);
+const input={keys:new Set(),move:null,look:null,shoot:null,use:null,fire:false,fireEdge:0,working:false,mx:0,my:0};
+const player={x:0,z:6,h:1.54,heading:0,tilt:0};
+let sceneWorld, cast, mission, setpiece, cinema, water, fx, renderer, ready=false, mode='title', last=0, time=0, beat=0;
+let energy=8, cooldown=0, reloading=0, kicked=0, hitFlash=0, harm=0, frame=0;
+let gait=0, lean=0, headYaw=0, headPitch=0, followYaw=0, followPitch=0;
+let dustStep=0, impactFrom=null;
+function text(id,s){const node=$(id);if(node.textContent!==s)node.textContent=s}
+
+let prop;
+const fxLight=new T.PointLight(0xffad6c,0,7);scene.add(fxLight);
+const soundscape = createSoundscape();
+const renderBudget = createRenderBudget();
+const graphics = createGraphicsControls({get:$,host:window,doc:document,mobile,budget:renderBudget,resize:zoomSize});
+function zoomSize(){
+ if(!renderer)return;
+ const w=innerWidth,h=innerHeight;
+ renderer.setPixelRatio(renderBudget.ratio(devicePixelRatio||1,w,h,mobile));
+ renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=w<h?66:60;camera.updateProjectionMatrix();viewCam.aspect=w/h;viewCam.updateProjectionMatrix();
+ graphics.refresh();
+}
+function aim(dx,dy,scale=1){
+ player.heading-=dx*.0029*scale;player.tilt=clamp(player.tilt-dy*.00265*scale,-1.22,1.09);
+}
+function clearInput(){
+ input.keys.clear();input.move=input.look=input.shoot=input.use=null;
+ input.mx=input.my=0;input.fire=input.working=false;input.fireEdge=0;
+ const s=$('stick').querySelector('i');s.style.transform='translate(-50%,-50%)';$('fire').classList.remove('held');
+}
+function lockLook(event){
+ if(event?.pointerType==="touch" || event?.pointerType==="pen" || !canvasHost.requestPointerLock)return;
+ try{const p=canvasHost.requestPointerLock();if(p?.catch)p.catch(()=>{})}catch{}
+}
+function begin(checkpoint=false,event){
+ if(!ready)return;graphics.resetMeter();soundscape.start(true);renderBudget.reset();clearInput();mission.restart(checkpoint);
+ const s=mission.state.spawn;player.x=s.x;player.z=s.z;player.heading=player.tilt=0;player.h=sceneWorld.ground(player.x,player.z)+1.54;
+ energy=8;cooldown=reloading=kicked=hitFlash=harm=0;
+ gait=lean=beat=followYaw=followPitch=dustStep=0;impactFrom=null;fx.reset();
+ headYaw=player.heading;headPitch=player.tilt;mode='play';
+ cast.reset();cover.hidden=end.hidden=true;hud.hidden=false;
+ if(!mobile||event?.pointerType==="mouse")lockLook(event);
+}
+function slate(next){
+ if(mode===next)return;
+ mode=next;clearInput();renderBudget.reset();fx?.reset();document.exitPointerLock?.();hud.hidden=true;$('fall').style.opacity='0';
+ soundscape.stop(next);
+ if(next==='title'){cover.append($('visuals'));$('visuals').hidden=!ready;cover.hidden=false;end.hidden=true;return}
+ end.append($('visuals'));
+ cover.hidden=true;end.hidden=false;
+ const c=mission.state;
+ text('endTitle',next==='pause'?'PAUSED':next==='win'?'LIFT AWAY':'SIGNAL LOST');
+ text('endSummary',next==='pause'?'The run is held.':next==='win'?'The last crew is clear of the basin.':'Retry from the last completed section.');
+ text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':'RETRY CHECKPOINT');
+ $('reset').hidden=next==='win';
+}
+function resume(event){if(mode==='pause'){graphics.resetMeter();mode='play';hud.hidden=false;end.hidden=true;soundscape.start();if(!mobile||event?.pointerType==="mouse")lockLook(event)}}
+function path(x,z,r=.24){
+ return sceneWorld.open(x,z) && sceneWorld.open(x-r,z) && sceneWorld.open(x+r,z) && sceneWorld.open(x,z-r) && sceneWorld.open(x,z+r);
+}
+function walk(dt){
+ const m=input.keys, f=(m.has('KeyW')||m.has('ArrowUp')?1:0)-(m.has('KeyS')||m.has('ArrowDown')?1:0)-input.my;
+ const s=(m.has('KeyD')||m.has('ArrowRight')?1:0)-(m.has('KeyA')||m.has('ArrowLeft')?1:0)+input.mx;
+ const scale=(m.has('ShiftLeft')?5.25:4.2)*dt/Math.max(1,Math.hypot(f,s));
+ const a=player.heading,dx=(Math.cos(a)*s-Math.sin(a)*f)*scale,dz=(-Math.sin(a)*s-Math.cos(a)*f)*scale;
+ const prevX=player.x,prevZ=player.z;
+ if(path(player.x+dx,player.z+.07*dz))player.x+=dx;
+ if(path(player.x,player.z+dz))player.z+=dz;
+ const travel=Math.hypot(player.x-prevX,player.z-prevZ), step=1-Math.exp(-dt*13);
+ const help=quiet?0:1,speed=travel/Math.max(.001,dt);
+ gait+=(Math.min(1,speed/4.3)*help-gait)*step;
+ beat=(beat+travel*5.3)%(Math.PI*2);
+ dustStep+=travel;
+ if(dustStep>.77){dustStep%=.77;fx.emit('step',{x:player.x,z:player.z},.48); }
+ const sideways=(Math.cos(a)*(player.x-prevX)-Math.sin(a)*(player.z-prevZ))/Math.max(.001,dt);
+ lean+=(clamp(sideways/5.3,-1,1)*help-lean)*step;
+ const bob=(Math.sin(2*beat)*.017+Math.sin(beat)*.007)*gait;
+ const h=sceneWorld.ground(player.x,player.z)+1.53+bob;
+ player.h+=(h-player.h)*Math.min(1,dt*12);
+}
+const cameraDirection=new T.Vector3(), rayFrom=new T.Vector3(), actorTorso=new T.Vector3();
+function watchMotion(dt){
+ const span=1-Math.exp(-dt*16);
+ const yaw=Math.atan2(Math.sin(player.heading-headYaw),Math.cos(player.heading-headYaw));
+ const pitch=player.tilt-headPitch, ease=Math.max(dt,.01);
+ followYaw+=(clamp(yaw/ease,-3.5,3.5)*(quiet?0:1)-followYaw)*span;
+ followPitch+=(clamp(pitch/ease,-2.8,2.8)*(quiet?0:1)-followPitch)*span;
+ headYaw=player.heading;headPitch=player.tilt;
+}
+function alignCamera(){
+ camera.position.set(player.x,player.h,player.z);
+ camera.rotation.set(player.tilt,player.heading,.016*lean+.006*Math.sin(beat)*gait,'YXZ');
+ camera.updateMatrixWorld();camera.getWorldDirection(cameraDirection);
+}
+function activate(){
+ if(cooldown>0||reloading>0)return false;
+ if(energy<=0){reloading=.83;return false}
+ energy--;cooldown=.158;kicked=1;soundscape.cue('shot');
+ const f=camera.getWorldDirection(cameraDirection), a=rayFrom.copy(camera.position);
+ let first=null, hitRange=20, size=mobile?.49:.36;
+ for(const actor of mission.state.actors){
+  if(!(actor.hp>0))continue;
+  actorTorso.set(actor.x,sceneWorld.ground(actor.x,actor.z)+1.22-.29*(1-(actor.wake??1)),actor.z).sub(a);
+  const distance=actorTorso.dot(f);
+  if(distance<=.25||distance>hitRange||actorTorso.lengthSq()-distance*distance>(size+distance*.015)**2)continue;
+  let occluded=false;
+  for(let k=1;k<Math.floor(distance/.63);k++)if(!sceneWorld.open(a.x+f.x*k*.63,a.z+f.z*k*.63)){occluded=true;break}
+  if(!occluded){first=actor;hitRange=distance}
+ }
+ if(first&&mission.hit(first.id,1)){
+  hitFlash=.21;soundscape.cue('hit',first);fx.emit('metal',a.clone().addScaledVector(f,hitRange),.88);
+ }else {
+  const hit=visibleContact(sceneWorld,a,f,12);
+  if(hit){fx.emit(hit.surface==='ground'&&Math.abs(hit.x)>1.42?'snow':'grit',hit,.77);soundscape.cue('surface',hit);}
+ }
+ if(!energy)reloading=.80;
+ return true;
+}
+function bearing(target){
+ if(!target)return '';
+ const dx=target.x-player.x,dz=target.z-player.z;
+ const d=Math.atan2(-dx,-dz)-player.heading;
+ const a=Math.atan2(Math.sin(d),Math.cos(d));const n=Math.hypot(dx,dz);
+ return (Math.abs(a)<.45?'↑':Math.abs(a)>2.7?'↓':a<0?'→':'←')+' '+Math.ceil(n)+' m';
+}
+function draw(dt){
+ sceneWorld.update?.(dt,time);
+ setpiece.update(dt,time,mission.state);
+ cinema.update(dt,time,player,mission.state,quiet);
+ if(mode==='title'){camera.position.set(-.45,sceneWorld.ground(-.45,6)+1.67,6);camera.rotation.set(.012,-.068,0,'YXZ')}
+ else alignCamera();
+ camera.updateMatrixWorld();camera.getWorldDirection(cameraDirection);
+ water.update(camera,time,quiet,mobile);
+ renderer.autoClear=true;renderer.render(scene,camera);
+ if(mode==='play'){
+  const slim=camera.aspect<.85;
+  // The authored prop follows the screen, but turns a few degrees behind it.
+  prop.root.position.set((slim?.106:.255)-followYaw*.004,(slim?-.259:-.246)+Math.sin(beat)*.008*gait+followPitch*.004,-.535+kicked*.028);
+  prop.root.scale.setScalar(slim?.765:.88);
+  prop.root.rotation.set(-.083+kicked*(quiet?0:.063)-followPitch*.014,.038-followYaw*.017,.018-lean*.017);
+  prop.alpha.opacity=quiet?0:kicked>.74?(kicked-.74)*1.8:0;
+  prop.flash.intensity=quiet?0:kicked*kicked*1.35;
+  prop.setCharge?.(energy/8);
+  renderer.autoClear=false;renderer.clearDepth();renderer.render(viewScene,viewCam);renderer.autoClear=true;
+ }
+}
+function update(ts){
+ requestAnimationFrame(update);
+ const elapsed=ts-(last||ts),dt=Math.min(.045,elapsed/1000);last=ts;time+=dt;
+ if(mode==='play'){
+  if(!document.hidden && renderBudget.sample(elapsed)){zoomSize();graphics.pressure();}
+  walk(dt);
+  watchMotion(dt);
+  alignCamera();
+  cooldown=Math.max(0,cooldown-dt);kicked=Math.max(0,kicked-dt*13);hitFlash=Math.max(0,hitFlash-dt);harm=Math.max(0,harm-dt*2.35);
+  if(reloading>0){reloading=Math.max(0,reloading-dt);if(!reloading){energy=8;soundscape.cue('reset')}}
+  input.fireEdge=Math.max(0,input.fireEdge-dt);
+  if((input.fire||input.fireEdge>0||input.keys.has('KeyF'))&&activate())input.fireEdge=0;
+  const s=mission.state,before=s.hp;
+  mission.tick(dt,{x:player.x,z:player.z,heading:player.heading,halfFov:Math.atan(Math.tan(camera.fov*Math.PI/360)*camera.aspect)},input.working||input.keys.has('KeyE'));
+  for(const pending of s.shots||[]){
+   if(pending.hit)impactFrom={x:pending.x,z:pending.z};
+   fx.emit('signal',{x:pending.x,y:sceneWorld.ground(pending.x,pending.z)+1.27,z:pending.z},.55);
+  }
+  if(s.hp<before){harm=.66}
+  fx.update(dt,player);
+  $('fall').style.opacity=String(harm);
+  cast.update(s.actors,dt,sceneWorld.ground,{x:player.x,z:player.z});
+  soundscape.update(dt,player,s,cast);
+  if(frame++%3===0){
+   text('phase','0'+(s.phase+1)+' / 03');
+   text('health','▮'.repeat(Math.ceil(s.hp/s.maxHp*6))+'▯'.repeat(6-Math.ceil(s.hp/s.maxHp*6)));
+   text('objective',s.objective);
+   text('bearing',bearing(s.target));
+   text('radio',harm>.22?((impactFrom?bearing(impactFrom).split(' ')[0]+'  ':'')+'IMPACT'):' '+(s.caption||''));
+   $('radio').classList.toggle('alert',harm>.22);
+   $('use').hidden=!s.prompt;
+   if(s.prompt)text('use',s.prompt+(mobile?'':' · E')+(s.progress>0&&s.progress<1?' '+Math.round(s.progress*100)+'%':''));
+   text('ammo',reloading>0?'RESETTING':('0'+energy+' / 08'));
+   $('reticle').classList.toggle('hit',hitFlash>0);
+  }
+  if(s.screen)slate(s.screen);
+ }
+ graphics.beginFrame();
+ draw(dt);
+ if(mode==='play')graphics.endFrame(ts);
+}
+document.addEventListener('keydown',e=>{
+ if(mode==='play'&&['Space','ArrowLeft','ArrowUp','ArrowDown','ArrowRight'].includes(e.code))e.preventDefault();
+ if(e.code==='Escape'&&mode==='play'){e.preventDefault();slate('pause');return}
+ if(mode==='play'){input.keys.add(e.code);if(e.code==='KeyF'&&!e.repeat)input.fireEdge=.19}
+});
+document.addEventListener('keyup',e=>input.keys.delete(e.code));
+document.addEventListener('mousemove',e=>{if(mode==='play'&&document.pointerLockElement===canvasHost)aim(e.movementX,e.movementY)});
+document.addEventListener('pointerlockchange',()=>{if(mode==='play'&&!document.pointerLockElement)input.fire=false});
+canvasHost.addEventListener('pointerdown',e=>{
+ if(mode!=='play')return;
+ if(e.pointerType==='mouse'){
+  if(e.button!==0)return;
+  input.fire=true;input.fireEdge=.19;
+  if(document.pointerLockElement===canvasHost)return;
+ }
+ if(input.look==null){input.look={id:e.pointerId,x:e.clientX,y:e.clientY};canvasHost.setPointerCapture(e.pointerId)}
+});
+$('stick').addEventListener('pointerdown',e=>{input.move={id:e.pointerId,x:e.clientX,y:e.clientY};$('stick').setPointerCapture(e.pointerId);e.preventDefault()});
+$('fire').addEventListener('pointerdown',e=>{input.fire=true;input.fireEdge=.19;input.shoot={id:e.pointerId,x:e.clientX,y:e.clientY};$('fire').classList.add('held');$('fire').setPointerCapture(e.pointerId);e.preventDefault()});
+$('use').addEventListener('pointerdown',e=>{input.use=e.pointerId;input.working=true;$('use').setPointerCapture(e.pointerId);e.preventDefault()});
+window.addEventListener('pointermove',e=>{
+ const p=e.pointerId,m=input.move;
+ if(m?.id===p){const dx=e.clientX-m.x,dy=e.clientY-m.y,d=Math.max(1,Math.hypot(dx,dy)/32);input.mx=dx/d/32;input.my=dy/d/32;$('stick').querySelector('i').style.transform='translate(calc(-50% + '+(dx/d)+'px),calc(-50% + '+(dy/d)+'px))'}
+ for(const a of [input.look,input.shoot])if(a?.id===p && !(e.pointerType==='mouse' && document.pointerLockElement===canvasHost)){aim(e.clientX-a.x,e.clientY-a.y,1.11);a.x=e.clientX;a.y=e.clientY}
+});
+function released(e){
+ const p=e.pointerId;
+ if(input.move?.id===p){input.move=null;input.mx=input.my=0;$('stick').querySelector('i').style.transform='translate(-50%,-50%)'}
+ if(input.look?.id===p)input.look=null;
+ if(input.shoot?.id===p||e.pointerType==='mouse'){input.fire=false;input.shoot=null;if(e.type==='pointercancel')input.fireEdge=0;$('fire').classList.remove('held')}
+ if(input.use===p){input.use=null;input.working=false}
+}
+window.addEventListener('pointerup',released);window.addEventListener('pointercancel',released);window.addEventListener('lostpointercapture',released);
+window.addEventListener('blur',clearInput);window.addEventListener('resize',zoomSize);
+document.addEventListener('visibilitychange',renderBudget.reset);
+$('start').addEventListener('click',event=>begin(false,event));$('menu').addEventListener('click',()=>slate('pause'));
+$('mute').addEventListener('click',()=>{
+ soundscape.setMuted(!soundscape.muted);
+ $('mute').setAttribute('aria-pressed',String(soundscape.muted));
+ text('mute',soundscape.muted?'SOUND OFF':'SOUND ON');
+});
+$('retry').addEventListener('click',event=>mode==='pause'?resume(event):begin(mode!=='win',event));$('reset').addEventListener('click',event=>begin(false,event));
+try{
+ renderer=new T.WebGLRenderer({antialias:!mobile,alpha:false,powerPreference:'high-performance'});
+ renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();ready=false;$('visuals').hidden=true;slate('title');text('state','Graphics paused. Reload this page to restart.');$('start').disabled=true;});
+ renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
+ renderer.shadowMap.enabled=!mobile;renderer.shadowMap.type=T.PCFSoftShadowMap;
+ canvasHost.prepend(renderer.domElement);zoomSize();
+ sceneWorld=buildWorld(T,scene,renderer);
+ void installScans(T,scene,sceneWorld).catch(()=>{});
+ fx=createEffects(T,scene,sceneWorld,{quiet,mobile,light:fxLight});
+ cast=createCast(T,scene);mission=createMission(sceneWorld.open);mission.restart(false);setpiece=createSetpiece(T,scene,sceneWorld);cinema=installCinema(T,scene,renderer,sceneWorld);water=installWater(T,scene,renderer,sceneWorld);
+ prop=makeViewProp(T,viewScene);cinema.bindForeground?.(prop,camera);
+ graphics.start(renderer,cinema);
+ ready=true;text('state','LOCAL MISSION / NO DOWNLOAD AFTER LOAD');
+ requestAnimationFrame(update);
+}catch(err){text('state','This preview needs a browser with WebGL 2 enabled.');$('start').disabled=true;console.error(err)}
