@@ -347,3 +347,23 @@ build. This release remains single-player.
 
 The portrait and landscape browser checks use software WebGL. They do
 not establish frame rates on physical Android hardware.
+
+## V27 — Sector detail and solo field log
+
+[Read the V27 build brief](docs/V27-BUILD-BRIEF.md). The campaign is still
+single-player; existing mission and hit rules are unchanged.
+
+- Authored site equipment and signs give the sectors more distinct identities.
+- The **Field Log** shows the route already walked and station milestones
+  in the pause and debrief menus, without adding a live overlay.
+- Cloth moves with its joints, foot contact is more legible, and characters
+  settle into less uniform poses after movement.
+- Sector ambience and task cues are more distinct. Pause and mute preserve
+  loop position, and the room tone does not restart at the same seam.
+- Mobile rendering skips more offscreen work when shadows are already
+  prepared. Adaptive changes avoid redundant buffer allocation, and the
+  puddle stops submitting a reflected scene under sustained frame pressure
+  or on Low. Invalid optional artwork stays out of the renderer.
+
+Verification uses regression tests, paired software WebGL scenes and
+phone-sized Chromium checks, not physical Android FPS measurements.

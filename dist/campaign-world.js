@@ -1,6 +1,7 @@
 // WHITE SILT • The outer works. Layout coordinates are shared with navigation;
 // no centerline bounds, invisible dividers or random obstacles in the streets.
 // Original geometry and signage. Bundled surface resources: assets/terrain/CREDITS.md.
+import { sectorFittings } from './fieldcraft.js';
 import { worksAtlas } from './works-patina.js';
 import { dressing } from './ground-dressing.js';
 import { visibleContact } from './visible_contact.js';
@@ -1216,6 +1217,7 @@ export function buildCampaignWorld(T,scene,plan,manager){
   root.add(makeFloor(T,ground,size,palette,maps,rows));
   const work=workshops(T,root,theme,palette,maps),clumps=[],forest=[];
   work.span(size,cells);
+  const fittings=sectorFittings(T,root,theme,work.part,rows);
   const {width:fw,height:fh,data}=maps.field.image;
   function stamp(x,z,u,v,power,angle){
     if(angle)[u,v]=[v,u];
@@ -1247,14 +1249,16 @@ export function buildCampaignWorld(T,scene,plan,manager){
     if(!openAir(theme))work.part('beam',theme==='archive'?0x372118:0x596570,x,top,z,CELL-.002,.146,CELL-.002);
     for(const [dx,dz] of faces){
       const variation=(Math.floor(random()*5)+c+r*3)%5;
-      work.frontage(x,z,dx,dz,top,variation,clumps);
+      const bay=fittings.at(r,c,dx,dz);
+      if(bay)fittings.fit(bay,x,z,dx,dz,top);
+      else work.frontage(x,z,dx,dz,top,variation,clumps);
       const spawnFront=Math.abs(x)<=CELL&&z>=6-CELL*2&&z<=6+CELL&&dz===1;
       const key=(r*rows[0].length+c)*4+directions.findIndex(([a,b])=>a===dx&&b===dz);
       const near=Math.abs(x)<=CELL*2&&z<6&&z>=6-CELL*5;
       if((near&&dz===1&&c%2===s.col%2)||(near&&dx!==0&&variation<2)||((key*97+7)%11<2)){
         traces.cluster(x+dx*HALF,z+dz*HALF,dx,dz,key);
       }
-      if(theme!=='archive'&&theme!=='relay'&&(spawnFront||((r*7+c*11+dx-dz)%13+13)%13===0)){
+      if(!bay&&theme!=='archive'&&theme!=='relay'&&(spawnFront||((r*7+c*11+dx-dz)%13+13)%13===0)){
         work.exhibit(x,z,dx,dz,top);
       }
     }
@@ -1262,6 +1266,7 @@ export function buildCampaignWorld(T,scene,plan,manager){
        (r===s.row&&faces.some(([dx])=>dx!==0));
     if(silhouettes[theme]&&(signature||random()<silhouettes[theme]))work.roof(x,z,top,random());
   }
+  fittings.build();
   traces.build();
   winterEdges(T,root,maps,random,size,clumps,forest);
   const signs=stations.map(cell=>station(T,root,work,plan,cell,ground));

@@ -2,6 +2,7 @@ import * as T from './vendor/three.module.min.js';
 import { buildWorld } from './world.js';
 import { createCast } from './cast.js';
 import { createMission } from './mission.js';
+import { createRouteLog, nextSector, stopsFor, routeClock } from './route-log.js';
 import { CAMPAIGN_LEVELS } from './campaign-levels.js';
 import { buildCampaignWorld } from './campaign-world.js';
 import { createCampaignMission } from './campaign-mission.js';
@@ -33,6 +34,20 @@ const audioKey='blackglass:white-silt:muted:1';
 const originalBrief=$('synopsis').textContent;
 const completed=new Set();
 const sectorOptions=[];
+const recordKey='blackglass:white-silt:times:1';
+const best=Object.create(null),runLog=createRouteLog(chapter);
+const recordId=chapter?.id||'field';
+let sessionOnly=false;
+function restoreRecords(){
+ try{
+  const read=JSON.parse(window.localStorage.getItem(recordKey));
+  for(const id of ['field',...CAMPAIGN_LEVELS.map(level=>level.id)]){
+   const time=read?.[id];
+   if(Number.isSafeInteger(time)&&time>0&&time<864000&&(!best[id]||time<best[id]))best[id]=time;
+  }
+ }catch{}
+}
+restoreRecords();
 function restoreCompleted(){
  try{
   const ids=JSON.parse(window.localStorage.getItem(completedKey));
@@ -41,8 +56,8 @@ function restoreCompleted(){
 }
 restoreCompleted();
 function remember(key,value){
- try{window.localStorage.setItem(key,JSON.stringify(value))}
- catch{$('saveNotice').hidden=false}
+ try{window.localStorage.setItem(key,JSON.stringify(value));return true}
+ catch{$('saveNotice').hidden=false;return false}
 }
 function markSectors(){
  for(const {row,level,index} of sectorOptions){
@@ -56,6 +71,15 @@ function previewChapter(){
  const held=!$('continueGame').hidden;
  const badge=entry?[(entry.modeTitle||'Recovery'),String(selected+1).padStart(2,'0')+' / '+CAMPAIGN_LEVELS.length,entry.title,completed.has(entry.id)&&'Cleared']:
   [completed.size&&completed.size+' / '+CAMPAIGN_LEVELS.length+' sectors cleared'];
+ const record=best[entry?.id||'field'];
+ if(record)badge.push('Best '+routeClock(record));
+ if(sessionOnly)badge.push('This session only');
+ text('edition',(entry?'SECTOR '+String(selected+1).padStart(2,'0'):'FIELD RECORD')+' · V27');
+ const first=nextSector(CAMPAIGN_LEVELS,completed,-1);
+ $('campaignReturn').hidden=!!(held||different||!first||first===chapter||!(completed.size||best.field)||$('start').disabled);
+ if(!$('campaignReturn').hidden)text('campaignReturn','NEXT · '+first.title.toUpperCase());
+ text('start',held?'RESTART':(record||completed.has(entry?.id))?'REPLAY':'BEGIN MISSION');
+ if(!$('start').disabled)text('state',held?'CURRENT RUN PAUSED':different?'LOAD TO SWITCH LEVELS':'MISSION READY');
  if(different&&held)badge.push('Loading ends your current run.');
  text('synopsis',entry?entry.brief:originalBrief);
  text('chapterBadge',badge.filter(Boolean).join(' · '));
@@ -90,14 +114,18 @@ $('chapterSelect').addEventListener('change',previewChapter);
 $('pauseSelect').addEventListener('change',previewSwitch);
 $('chapterGo').addEventListener('click',()=>openChapter($('chapterSelect').value));
 $('pauseLoad').addEventListener('click',()=>openChapter($('pauseSelect').value));
-$('campaignNext').addEventListener('click',()=>openChapter(CAMPAIGN_LEVELS[chapterIndex+1]?.id));
+function openUnfinished(index){
+ const unfinished=nextSector(CAMPAIGN_LEVELS,completed,index);
+ if(unfinished)openChapter(unfinished.id);
+}
+$('campaignNext').addEventListener('click',()=>openUnfinished(chapterIndex));
+$('campaignReturn').addEventListener('click',()=>openUnfinished(-1));
 // Return to the title without unloading the live scene. Only a deliberate
 // restart or level load should discard a paused run.
 $('campaignMenu').addEventListener('click',()=>{
  const held=mode==='pause';
  slate('title');
  $('continueGame').hidden=!held;
- text('start',held?'RESTART':'BEGIN MISSION');
  $('chapterSelect').value=chapter?.id||'';previewChapter();
  cover.scrollTop=0;
  (held?$('continueGame'):$('chapterSelect')).focus?.({preventScroll:true});
@@ -214,6 +242,8 @@ syncSound();
 function settings(open){
  // One shared panel, never two copies of the same control or a modal on top of play.
  $('titleBrief').hidden=$('runBrief').hidden=open;
+ $('routeSheet').hidden=open;
+ end.classList.toggle('configuring',open);
  $('optionsBody').hidden=!open;
  $('optionsToggle').setAttribute('aria-expanded',String(open));
  text('optionsToggle',open?'‹ BACK':'SETTINGS');
@@ -235,8 +265,8 @@ function zoomSize(){
  if(!renderer)return;
  edgeBudget?.reset();
  const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);
- renderer.setPixelRatio(renderBudget.ratio(devicePixelRatio||1,w,h,mobile));
- renderer.setSize(w,h,false);camera.aspect=w/h;baseFov=w<h?66:60;camera.fov=baseFov;camera.updateProjectionMatrix();viewCam.aspect=w/h;viewCam.updateProjectionMatrix();
+ renderBudget.resize(renderer,devicePixelRatio||1,w,h,mobile);
+ camera.aspect=w/h;baseFov=w<h?66:60;camera.fov=baseFov;camera.updateProjectionMatrix();viewCam.aspect=w/h;viewCam.updateProjectionMatrix();
  graphics.refresh();
 }
 // Touch look is independent of graphics quality and of any mouse or pen
@@ -280,6 +310,8 @@ function updateReadout(s, direction, impact, rounds, resetting){
  if(shownPhase!==s.phase){
   shownPhase=s.phase;
   text('phase','0'+(s.phase+1));
+  $('phase').style?.setProperty?.('--legs',s.phaseCount??3);
+  $('phase').style?.setProperty?.('--leg-progress',100*(s.phase+1)/(s.phaseCount??3)+'%');
   $('phase').setAttribute('aria-label','Section '+(s.phase+1)+' of '+(s.phaseCount??3));
  }
  if(shownObjective!==s.objective || s.elapsed<announcedAt){
@@ -305,12 +337,15 @@ function updateReadout(s, direction, impact, rounds, resetting){
  $('capacity').hidden=resetting;
 }
 function begin(checkpoint=false,event){
- if(!ready)return;settings(false);graphics.resetMeter();soundscape.start(true);renderBudget.reset();clearInput();mission.restart(checkpoint);
+ if(!ready||document.hidden)return;
+ const prior=checkpoint?mission.state.elapsed:0;
+ settings(false);graphics.resetMeter();soundscape.start(true);renderBudget.reset();clearInput();mission.restart(checkpoint);
  const s=mission.state.spawn;player.x=s.x;player.z=s.z;player.heading=s.heading??0;player.tilt=0;player.h=sceneWorld.ground(player.x,player.z)+1.54;
  energy=8;cooldown=reloading=kicked=hitFlash=harm=0;
  gait=lean=beat=followYaw=followPitch=dustStep=0;impactFrom=null;fx.reset();
  headYaw=player.heading;headPitch=player.tilt;mode='play';
  previousGround=null;travelSpeed=0;worldFlashUntil=-1;lensDamage=0;stepPulse=false;recordSecond=-1;rig.reset();syncPresentation();
+ runLog.start(player,prior);
  cast.reset();cover.hidden=end.hidden=true;hud.hidden=false;
  shownObjective='';
  const state=mission.state;
@@ -319,6 +354,41 @@ function begin(checkpoint=false,event){
  $('reticle').classList.remove('hit');
  $('fall').style.opacity='0';
  if(!mobile||event?.pointerType==="mouse")lockLook(event);
+}
+function refreshEnding(){
+ text('runDetail',completed.size===CAMPAIGN_LEVELS.length?'All '+completed.size+' sectors cleared':completed.size+' / '+CAMPAIGN_LEVELS.length+' sectors cleared');
+ const upcoming=nextSector(CAMPAIGN_LEVELS,completed,chapterIndex);
+ $('campaignNext').hidden=!upcoming;
+ if(upcoming)text('campaignNext','NEXT · '+upcoming.title.toUpperCase());
+}
+function showRoute(c,win){
+ const stops=stopsFor(chapter,c);
+ $('waypointX').hidden=!chapter;
+ for(const {symbol,label,status} of stops){
+  const row=$('waypoint'+symbol);
+  row.setAttribute('data-stop',symbol);
+  row.setAttribute('data-state',status);
+  row.setAttribute('aria-label',symbol+' · '+label+' · '+status);
+  row.textContent=label;
+ }
+ const seconds=Math.max(win?1:0,Math.floor(runLog.elapsed(c)));
+ const previous=best[recordId];
+ const improved=win&&(!previous||seconds<previous);
+ if(improved){
+  best[recordId]=seconds;
+  if(!remember(recordKey,best))sessionOnly=true;
+ }
+ text('routeTitle',win?'ROUTE COMPLETE':'FIELD LOG');
+ text('runClock',[routeClock(seconds),improved&&previous?'New best':previous&&'Best '+routeClock(previous)].filter(Boolean).join(' · '));
+ let hint=c.caption||chapter?.brief||originalBrief;
+ if(win){
+  hint='';
+  if(c.bonus&&chapter?.id==='beacon')hint='Dawn ending · Three beacons lit.';
+  if(c.bonus&&chapter?.id==='lift')hint='Fast winch used.';
+  if(sessionOnly)hint='Progress saved for this session only.';
+ }
+ text('routeHint',hint);
+ runLog.draw($('routeMap'),stops,player,sceneWorld.open);
 }
 function slate(next){
  if(mode===next)return;
@@ -331,26 +401,37 @@ function slate(next){
  text('endTitle',next==='pause'?'PAUSED':next==='win'?(chapter?'SECTOR CLEAR':'LIFT AWAY'):'SIGNAL LOST');
  text('endSummary',next==='pause'?(chapter?chapter.title:'Original Field Record'):next==='win'?(chapter?(c.ending||chapter.ending||(chapterIndex===CAMPAIGN_LEVELS.length-1?'The final beacon is lit. The quarry crew is clear.':'All stations complete. The route is open to the next sector.')):'The last crew is clear of the basin.'):'Retry from the last completed section.');
  const win=next==='win';
- if(win&&chapter&&!completed.has(chapter.id)){
-  restoreCompleted();completed.add(chapter.id);remember(completedKey,[...completed]);markSectors();
+ if(win){
+  restoreRecords();restoreCompleted();
+  if(chapter&&!completed.has(chapter.id)){
+   completed.add(chapter.id);
+   if(!remember(completedKey,[...completed]))sessionOnly=true;
+  }
+  markSectors();
  }
- const section='Section '+(c.phase+1)+' / '+(c.phaseCount??3);
- const elapsed=Math.max(0,Math.floor(c.elapsed||0));
- const clock=Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0');
- text('runDetail',win?clock+' · '+completed.size+' / '+CAMPAIGN_LEVELS.length+' sectors cleared':
-  next==='pause'?section+' · '+c.objective:section+' · '+clock);
+ showRoute(c,win);
+ if(win)refreshEnding();
+ else{
+  $('campaignNext').hidden=true;
+  text('runDetail','Section '+(c.phase+1)+' / '+(c.phaseCount??3)+' · '+c.objective);
+ }
  $('runDetail').hidden=false;
  text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':'RETRY CHECKPOINT');
  $('reset').hidden=next==='win';
- const upcoming=CAMPAIGN_LEVELS[chapterIndex+1];
- $('campaignNext').hidden=!win||!upcoming;
- if(upcoming)text('campaignNext','NEXT · '+upcoming.title.toUpperCase());
  $('pauseSelect').value=chapter?.id||'';
  previewSwitch();
  end.scrollTop=0;
  ($('campaignNext').hidden?$('retry'):$('campaignNext')).focus?.({preventScroll:true});
 }
-function resume(event){if(mode==='pause'&&!document.hidden){settings(false);graphics.resetMeter();mode='play';syncPresentation();hud.hidden=false;end.hidden=true;soundscape.start();if(!mobile||event?.pointerType==="mouse")lockLook(event)}}
+function resume(event){
+ if(mode!=='pause'||document.hidden)return;
+ settings(false);graphics.resetMeter();mode='play';syncPresentation();
+ const state=mission.state;
+ shownObjective='';
+ updateReadout(state,bearing(state.target,state.routeDistance,state.alignment),'',energy,reloading>0);
+ hud.hidden=false;end.hidden=true;soundscape.start();
+ if(!mobile||event?.pointerType==="mouse")lockLook(event);
+}
 function path(x,z,r=.24){
  return sceneWorld.open(x,z) && sceneWorld.open(x-r,z) && sceneWorld.open(x+r,z) && sceneWorld.open(x,z-r) && sceneWorld.open(x,z+r);
 }
@@ -489,7 +570,7 @@ function draw(dt,edges=false){
  }
  camera.updateMatrixWorld();camera.getWorldDirection(cameraDirection);
  const probe=canUseLens&&!mobile&&pixels<=2100000&&captureGpu?.prime()===true;
- water.update(camera,time,quiet,mobile);
+ water.update(camera,time,quiet,mobile,renderBudget.pressured()||$('quality').value==='low');
  renderer.autoClear=true;
  const lightPulse=play&&!quiet&&worldFlashUntil>frame&&fxLight.intensity<.38;
  const savedIntensity=fxLight.intensity,savedColor=fxLight.color.getHex(),savedDistance=fxLight.distance;
@@ -568,6 +649,7 @@ function update(ts){
   if(!document.hidden&&activeCapture()>0)capturePressure.sample(elapsed);
   if(!document.hidden && renderBudget.sample(elapsed)){zoomSize();graphics.pressure();}
   walk(dt);
+  runLog.sample(player);
   watchMotion(dt);
   alignCamera();
   cooldown=Math.max(0,cooldown-dt);kicked=Math.max(0,kicked-dt*13);hitFlash=Math.max(0,hitFlash-dt);harm=Math.max(0,harm-dt*2.35);
@@ -698,6 +780,14 @@ function interrupt(){
 }
 window.addEventListener('blur',interrupt);
 window.addEventListener('pagehide',interrupt);
+window.addEventListener('pageshow',event=>{
+ if(!event.persisted)return;
+ // Native controls and storage may have changed while a second sector ran.
+ restoreRecords();restoreCompleted();markSectors();staticSlate=null;
+ if(mode==='title')previewChapter();
+ else if(mode==='pause')previewSwitch();
+ else if(mode==='win')refreshEnding();
+});
 window.addEventListener('resize',zoomSize);
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)interrupt();
@@ -753,7 +843,7 @@ const startup=createSceneLoad(T,$,requestAnimationFrame);
 try{
  renderer=new T.WebGLRenderer({antialias:!mobile,alpha:false,powerPreference:'high-performance'});
  renderer.domElement.addEventListener('webglcontextlost',event=>{
-  event.preventDefault();ready=false;settings(false);$('visuals').hidden=true;slate('title');
+  event.preventDefault();ready=false;$('start').disabled=true;settings(false);$('visuals').hidden=true;slate('title');
   $('continueGame').hidden=true;$('chapterSelect').value=chapter?.id||'';previewChapter();
   startup.fail('Graphics paused. Reload this page to restart.');
  });
@@ -795,7 +885,7 @@ try{
   playable(){
    renderer.domElement.hidden=false;
    ready=true;
-   requestAnimationFrame(update);
+   requestAnimationFrame(ts=>{previewChapter();update(ts)});
   },
   detail:()=>{if(!chapter)void installScans(T,scene,sceneWorld).catch(()=>{})}
  });

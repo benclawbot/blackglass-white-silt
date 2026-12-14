@@ -95,3 +95,72 @@ test('only far-depth sky is deferred; transparent and foreground shaders are unt
   assert.equal(sky.material.depthFunc,T.LessEqualDepth);assert.equal(sky.material.depthWrite,false);
   for(const m of [film,ordinary]){assert.equal(m.renderOrder,-100);assert.equal(m.material.depthTest,false);}
 });
+
+test('High compacts cached sun frames and restores all casters on rebake, late light and reflection',()=>{
+  const {scene,world,camera,frame}=setup();
+  const mesh=boxes(world,'Works / beam'),sun=new T.DirectionalLight();
+  sun.castShadow=true;scene.add(sun);
+  const original=mesh.instanceMatrix.array.slice();
+  function high(){frame(camera,null,true)}
+  function full(){
+    assert.equal(mesh.count,140);
+    assert.deepEqual(mesh.instanceMatrix.array,original);
+  }
+  installMobileVisibility(T,scene,camera);
+  sun.shadow.autoUpdate=false;
+  high();full(); // missing map
+  sun.shadow.map={};sun.shadow.needsUpdate=true;
+  high();full(); // first bake
+  sun.shadow.needsUpdate=false;
+  high();const n=mesh.count;
+  assert.ok(n>0&&n<140);
+  const front=mesh.instanceMatrix.array.slice(0,n*16);
+  function clipped(){
+    high();assert.equal(mesh.count,n);
+    assert.deepEqual(mesh.instanceMatrix.array.slice(0,n*16),front);
+  }
+  frame(camera,{},true);full();clipped();
+  sun.shadow.needsUpdate=true;high();full();
+  sun.shadow.needsUpdate=false;clipped();
+  const other=new T.PointLight();
+  other.castShadow=true;
+  world.add(other);high();full();
+  other.shadow.map={};high();full(); // live, auto-updating light
+  world.remove(other);clipped();
+  frame();assert.equal(mesh.count,n);
+});
+
+test('nonindexed trunks and printed surfaces retain original vertices, winding and every visible triangle',()=>{
+  for(const name of ['Rime-blackened trunks','Works / field notes','Ground traces / archive']){
+    const {scene,world,camera,frame}=setup();
+    let geo=new T.PlaneGeometry(12,50,3,45).rotateX(-Math.PI/2);
+    if(name==='Rime-blackened trunks'){
+      world.name='White Silt / the wash';
+      geo=geo.toNonIndexed();
+    }
+    const mesh=new T.Mesh(geo,new T.MeshBasicMaterial());mesh.name=name;world.add(mesh);
+    const xyz=geo.attributes.position.array.slice();
+    const expected=geo.index?.array.slice()??Uint16Array.from({length:xyz.length/3},(_,i)=>i);
+    installMobileVisibility(T,scene,camera);
+    let reduced=false;
+    for(let i=0;i<16;i++){
+      camera.rotation.set(-.22,i*Math.PI/8,0);
+      camera.aspect=i%2?.46:2.15;
+      const frustum=frame();
+      const visible=geo.index.array.subarray(0,geo.drawRange.count);
+      reduced||=visible.length<expected.length;
+      let next=0;
+      for(let j=0;j<expected.length;j+=3){
+        const tri=expected.subarray(j,j+3);
+        if(tri.every((k,n)=>visible[next+n]===k)){next+=3;continue}
+        const box=new T.Box3();
+        for(const k of tri)box.expandByPoint(new T.Vector3().fromBufferAttribute(geo.attributes.position,k).applyMatrix4(mesh.matrixWorld));
+        assert.equal(frustum.intersectsBox(box),false,name+' removed a visible triangle');
+      }
+      assert.equal(next,visible.length);
+    }
+    assert.ok(reduced,name);
+    frame(camera,{});
+    assert.deepEqual(geo.index.array,expected);assert.deepEqual(geo.attributes.position.array,xyz);
+  }
+});

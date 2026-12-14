@@ -6,19 +6,40 @@ async function loadBuffer(url) {
   if(!reply.ok) throw Error('Outcrop mesh unavailable: '+reply.status);
   return reply.arrayBuffer();
 }
-export async function installScans(T,scene,world,loader=loadBuffer){
+const pending=new WeakMap();
+export function installScans(T,scene,world,loader=loadBuffer){
+  const existing=scene.getObjectByName('Inlet • water-cut outcrops');
+  if(existing)return Promise.resolve(existing);
+  const task=pending.get(scene);
+  if(task)return task;
+  const next=buildScans(T,scene,world,loader).finally(()=>pending.delete(scene));
+  pending.set(scene,next);
+  return next;
+}
+async function buildScans(T,scene,world,loader){
   const textures=new T.TextureLoader();
   if(typeof textures.loadAsync!=='function')return null;
-  const [data,map,normalMap]=await Promise.all([
+  const results=await Promise.allSettled([
     loader(source('bank.bin')),
     textures.loadAsync(source('bank.webp').href),
     textures.loadAsync(source('bank_n.webp').href)
   ]);
+  function fail(error){
+    for(const t of results.slice(1))if(t.status==='fulfilled')t.value.dispose?.();
+    throw error;
+  }
+  const rejected=results.find(item=>item.status==='rejected');
+  if(rejected)fail(rejected.reason);
+  const [data,map,normalMap]=results.map(item=>item.value);
+  if(!(data instanceof ArrayBuffer)||data.byteLength!==218642)fail(Error('Unexpected outcrop layout'));
   const view=new DataView(data);
   const count=view.getUint32(0,true),num=view.getUint32(4,true);
-  if(count!==5001||num!==24300||8+count*34+num*2!==data.byteLength)throw Error('Unexpected outcrop layout');
+  if(count!==5001||num!==24300||8+count*34+num*2!==data.byteLength)fail(Error('Unexpected outcrop layout'));
   const uv=new T.BufferAttribute(new Uint16Array(data,8,count*2),2,true);
-  const index=new T.BufferAttribute(new Uint16Array(data,8+count*4,num),1);
+  const indices=new Uint16Array(data,8+count*4,num);
+  // A partial or stale optional payload must not reach drawElements.
+  for(const index of indices)if(index>=count)fail(Error('Invalid outcrop index'));
+  const index=new T.BufferAttribute(indices,1);
   map.colorSpace=T.SRGBColorSpace;
   map.flipY=normalMap.flipY=false;map.anisotropy=normalMap.anisotropy=4;
   const mat=new T.MeshStandardMaterial({map,normalMap,normalScale:new T.Vector2(.71,.71),emissive:0x0e1013,roughness:.84});

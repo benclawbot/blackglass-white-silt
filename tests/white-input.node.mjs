@@ -378,7 +378,8 @@ test('ten sector missions can be completed by two distinct touch routes',()=>{
   assert.equal(CAMPAIGN_LEVELS.length,10);
   for(const plan of CAMPAIGN_LEVELS)for(const detour of [false,true]){
     let alternateSegments=0;
-    const grid=campaignGrid(plan), app=run({chapter:plan.id,hz:32,quiet:true});
+    const records=new Map(),storage={getItem:k=>records.get(k)??null,setItem:(k,v)=>records.set(k,v)};
+    const grid=campaignGrid(plan), app=run({chapter:plan.id,hz:32,quiet:true,storage});
     app.start();
     const from=()=>grid.cell(app.get().player.x,app.get().player.z);
     function route(wanted, allow){
@@ -469,8 +470,15 @@ test('ten sector missions can be completed by two distinct touch routes',()=>{
       default:assert.fail('Missing touch scenario: '+plan.id);
     }
     assert.equal(state.stationId,'X',plan.id+' objective before exit: '+state.objective);
+    assert.equal(records.size,0,'no completion or route saved before the exit');
     through('X');
     assert.equal(app.get().mode,'win',plan.id+' ending');
+    assert.equal(app.$('waypointX')['data-state'],'done');
+    assert.equal(app.$('routeTitle').textContent,'ROUTE COMPLETE');
+    assert.equal(app.$('campaignNext').hidden,false,'a late jump wraps to the first open sector');
+    assert.deepEqual(JSON.parse(records.get('blackglass:white-silt:completed:1')),[plan.id]);
+    assert.deepEqual(JSON.parse(records.get('blackglass:white-silt:times:1')),{[plan.id]:Math.floor(state.elapsed)});
+    assert.equal(records.size,2,'no location or path history stored');
     if(detour)assert.ok(alternateSegments>=2,plan.id+': at least two traversed alternate segments');
     app.click('retry');
     assert.equal(app.get().mission.state.cleared,0);
@@ -603,4 +611,45 @@ test('the release after a pause touch cannot click through onto menu controls; a
   document.emit('keydown',{code:'KeyP'});assert.equal(get().mode,'play');
   down('menu',8,523,30);document.emit('click',input);assert.equal(stopped,1);
  }
+});
+
+// V27 · UI integration. The survey is a static record, never another input surface.
+test('field log follows an interrupted game, preserves the live clue, and re-announces the goal after settings',()=>{
+ const a=run({chapter:'relay',touch:true,width:320,height:568});
+ a.start();a.wait(5);
+ assert(a.$('task').classes.has('settled'));
+ a.window.emit('pagehide');
+ assert.equal(a.get().mode,'pause');
+ assert.equal(a.$('routeSheet').hidden,false);assert.equal(a.$('routeTitle').textContent,'FIELD LOG');
+ assert.equal(a.$('routeHint').textContent,a.get().mission.state.caption);
+ assert.equal(a.$('waypoint1')['data-state'],'active');
+ assert.equal(a.$('waypoint2')['data-state'],'available');
+ assert.equal(a.$('waypointX')['data-state'],'locked');
+ assert.match(a.$('runClock').textContent,/0:05/);a.wait(1);
+ a.click('optionsToggle');assert.equal(a.$('routeSheet').hidden,true);
+ a.key('Escape');assert.equal(a.$('routeSheet').hidden,false);
+ a.click('retry');assert.equal(a.get().mode,'play');
+ assert.equal(a.$('task').classes.has('settled'),false);
+});
+
+test('local bests are validated and never point NEXT to a completed sector, including a restored page',()=>{
+ const values=new Map([
+  ['blackglass:white-silt:completed:1','["relay"]'],
+  ['blackglass:white-silt:times:1','{"relay":101,"pumps":-2,"archive":"bad"}']
+ ]);
+ const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
+ const a=run({chapter:'relay',storage});a.step(3);
+ assert.equal(a.$('start').textContent,'REPLAY');
+ assert.match(a.$('chapterBadge').textContent,/Best 1:41/);
+ assert.equal(a.$('campaignReturn').textContent,'NEXT · FLOOD MARK');
+ values.set('blackglass:white-silt:completed:1','["relay","pumps"]');
+ a.window.emit('pageshow',{persisted:true});
+ assert.equal(a.$('campaignReturn').textContent,'NEXT · KILN ROW');
+ let href;
+ a.window.location.assign=to=>{href=new URL(to)};
+ a.click('campaignReturn');assert.equal(href.searchParams.get('chapter'),'kilns');
+ a.$('chapterSelect').value='archive';a.$('chapterSelect').emit('change');
+ assert.doesNotMatch(a.$('chapterBadge').textContent,/Best/);
+ assert.equal(a.$('campaignReturn').hidden,true);
+ assert.equal(values.size,2);
 });

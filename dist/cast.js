@@ -52,12 +52,30 @@ function shape(T,r,kind) {
   // A signed byte picks the shell (+) or reflective trim (-), and its depth.
   const panel=color=>color===jacket||color===0x495257?127:
     color===chest?92:color===wool?53:color===tape?-127:color===orange?-103:0;
+  const torso=r.b.body.userData.n,leftArm=r.b['upper-1'].userData.n,rightArm=r.b.upper1.userData.n;
+  const leftLeg=r.b['thigh-1'].userData.n,rightLeg=r.b.thigh1.userData.n;
   function add(index,p,uvx,uvy,shade,secondary,blend,smudge=0,bath=0){
     const [x,y,z]=p, [a,b,d]=r.at[index];
     pos.push(a+x,b+y,d+z);uv.push(uvx,uvy);
     col.push(c.r*shade+smudge*.055,c.g*shade+smudge*.045,c.b*shade+smudge*.029);
     dye.push(bath);
-    si.push(index,secondary||0,0,0);sw.push(1-blend,blend,0,0);
+    // Tailor once in bind space. Use the spare channels of the existing
+    // skin weights: both the trim and its fabric follow the same bend.
+    let lo=0,hi=0,wl=0,wh=0;
+    if(index===torso&&blend>0&&y<.025){
+      // Split the skirt gradually at the centre seam. Each side lifts
+      // with its own thigh, leaving the waist belt on the pelvis.
+      const lift=fall(.025-y,0,.13)*(heavy?.28:runner?.49:.38);
+      const right=fall(x,-.063,.063);
+      lo=leftLeg;hi=rightLeg;wl=lift*(1-right);wh=lift*right;
+    }else if((index===leftArm||index===rightArm)&&y>-.102){
+      // Sew the crown into the yoke, without pinning the whole sleeve.
+      // The raised cuff can now move without the inside shoulder peeling off.
+      lo=torso;
+      wl=fall(y,-.102,.072)*(.18+.67*fall(index===leftArm?x:-x,-.048,.064));
+    }
+    const rest=1-wl-wh;
+    si.push(index,secondary||0,lo,hi);sw.push((1-blend)*rest,blend*rest,wl,wh);
   }
   function strip(mat,width,j,k){
     if(!j||!k)return;
@@ -220,8 +238,8 @@ function shape(T,r,kind) {
     const edge=Math.min(h*.28,w*.24,d*.38),y0=y-h*.5,y1=y+h*.5;
     fabric(name,color,[[y0,w*.36,d*.36,z,x,.67],[y0+edge,w*.5,d*.5,z,x,.9],[y1-edge,w*.5,d*.5,z,x],[y1,w*.38,d*.38,z,x,1.1]],{mat,N:n,power:p,step:1});
   }
-  // Pelvis and dropped, elasticated parka hem. The cloth is bound to the pelvis
-  // at the bottom, not to the spine, so it cannot hinge away from the trousers.
+  // Pelvis and dropped, elasticated parka hem. The legs share the lower
+  // hem with the pelvis so the cloth cannot hinge away from the trousers.
   fabric('hips',canvas,[[-.116,.104,.079,.001,0,.52],[-.07,.166,.119],[.006,.172,.12],[.084,.145,.103]],{w:.005,N:12,step:.065});
   const hemY=runner?-.086:-.113;
   const coat=fabric('body',jacket,[
@@ -958,7 +976,7 @@ export function createCast(T,scene){
     const wi=heavy?1.04:runner?.95:1;
     body.scale.set(wi,heavy?1.035:runner?.985:1,wi);
     const h={root,body,floor,b:r.b,lamp,expression,kind,x:a.x,z:a.z,angle:0,first:true,phase,stride:0,vx:0,vz:0,next:phase<3.14159?1:-1,alert:0,sign:phase<3.14159?1:-1,drop:0,hit:0,
-      shoulder:0,cuff:0,fallSide:0,fallPace:0,
+      shoulder:0,cuff:0,fallSide:0,fallPace:0,habit:seed&8?1:-1,
       exertion:0,respiration:phase,flinch:0,release:0,reaction:0,brace:0,priorHit:0};
     live.set(a.id,h);return h;
   }
@@ -1013,6 +1031,7 @@ export function createCast(T,scene){
       h.feet=[{s:-1},{s:1}];
       h.wait=0;h.air=null;h.support=0;h.beat=0;
       h.strikeAge=1;h.strikeLoad=0;
+      h.stopAge=2;h.stopReady=false;h.stopSide=h.sign;h.lastStep=0;
       h.chestBeat=h.armBeat=h.wristBeat=h.roll=h.cruiseX=h.cruiseZ=0;
       for(const f of h.feet){
         f.x=a.x+f.s*(tx*width+tz*stagger);f.z=a.z+f.s*(tx*stagger-tz*width);
@@ -1096,7 +1115,11 @@ export function createCast(T,scene){
       f.x+=push*tx; f.z-=push*tz;
       f.arc=arch*arch;
       f.lift=f.arc*f.height*(1.19-.38*t);
-      f.pitch=f.arc*(.26-.46*t)*(.47+.53*moving);
+      // The outgoing toe lingers near the surface, then the heel leads
+      // into contact. Reverse that roll when backing up and suppress it
+      // on a pivot. The envelope has zero velocity at both contacts.
+      const travel=(f.goalX-f.x0)*tz+(f.goalZ-f.z0)*tx;
+      f.pitch=f.arc*(1.05-2.03*t)*clamp(travel*1.32,-1,1);
       const px=a.x+f.s*tx*.093,pz=a.z-f.s*tz*.093;
       const spreadStep=fall(f.s*lateral,.42,.98)*moving;
       const reach=Math.hypot(f.x-px,f.z-pz),radius=.35-.035*spreadStep+f.lift*.5;
@@ -1108,6 +1131,7 @@ export function createCast(T,scene){
         if(!dead){
           h.body.userData.footstep++;
           h.strikeAge=0;h.strikeLoad=f.s*clamp(pace*.42);
+          if(pace>.7)h.lastStep=f.s;
         }
       }
     }
@@ -1131,7 +1155,10 @@ export function createCast(T,scene){
       }
       const terrain=f.heightAt-h.root.position.y, scale=h.body.scale.x/h.body.scale.y;
       f.sx=(tx*f.gx-tz*f.gz)*scale; f.sz=(tz*f.gx+tx*f.gz)*scale;
-      f.ly=.096+f.lift+Math.max(.194*f.pitch,-.065*f.pitch)+terrain/h.body.scale.y;
+      // Raise the ankle by the sweep of the lower edge, not the centre
+      // of the shoe. The planted contact and its slope stay untouched.
+      const roll=f.pitch?Math.max(.21*f.pitch,-.075*f.pitch)-.0475*f.pitch*f.pitch:0;
+      f.ly=.096+f.lift+roll+terrain/h.body.scale.y;
     }
     const [l,r]=h.feet;
     h.beat=mix(h.beat,clamp((r.lz-l.lz)*1.57,-1,1),1-Math.exp(-dt*31));
@@ -1267,6 +1294,22 @@ export function createCast(T,scene){
       h.brake=mix(h.brake,braking,1-Math.exp(-dt*17));
       h.absorb=mix(h.absorb,h.brake,1-Math.exp(-dt*7.5));
       const plant=h.brake*(1-falling), settle=h.absorb*(1-falling);
+      // One recovery gesture per real stop, not another idle sine.
+      // The outer shoulder catches the pack, then the forearm draws up
+      // across the bib. Index by the last support on a straight run.
+      h.stopAge+=dt;
+      if(pace>.60&&h.stopAge>1.1)h.stopReady=true;
+      if(h.stopReady&&pace<.26&&!dead){
+        h.stopReady=false;
+        if(h.exertion>.24){
+          h.stopAge=0;
+          h.stopSide=Math.abs(h.cruiseX)>.18?Math.sign(h.cruiseX):(h.lastStep||sign)*h.habit;
+        }
+      }
+      const arrest=h.stopAge*(runner?1.25:heavy?.91:1.06)*(1+.105*Math.sin(h.phase));
+      const catchWeight=wake*(1-falling)*(1-walk)*(1-shrug);
+      const hitch=fall(arrest,0,.20)*(1-fall(arrest,.27,.77))*catchWeight;
+      const gather=fall(arrest,.042,.31)*(1-fall(arrest,.39,.86))*catchWeight;
       const coast=1-Math.exp(-dt*5.2);
       h.cruiseX=mix(h.cruiseX,side,coast);
       h.cruiseZ=mix(h.cruiseZ,ahead,coast);
@@ -1320,14 +1363,14 @@ export function createCast(T,scene){
       b.body.scale.z=1+2.25*inhale;
       b.body.rotation.set(mix(.051+tilt+.116*plant-.072*settle+.046*wheel*wheel+.062*alert+.014*breath-.28*hurt+(heavy?.079:0),-1.566,falling)+.29*fold+.086*jolt+(heavy?.24:.33)*kneel-.074*h.shoulder+.023*Math.abs(catchStep)
           +wind*(.089-.048*breath)+.169*unwind,
-        .124*m+(.083+.05*drift)*h.chestBeat+.081*bank+chestYaw+.11*wheel+.29*recoilSide+.097*shift+.68*twist+sign*.19*approach+.075*spill*land+.165*slide*(1-land),
-        sign*(.032*sway+.164*hurt+(.19+.085*Math.sin(h.phase))*fold+.073*falling-.078*kneel)+.078*weight-.047*support-.039*h.roll-lean-.037*wheel-.036*catchStep-.29*slide);
+        .124*m+(.083+.05*drift)*h.chestBeat+.081*bank+chestYaw+.11*wheel+.29*recoilSide+.097*shift+.68*twist+sign*.19*approach+.075*spill*land+.165*slide*(1-land)-.119*h.stopSide*hitch,
+        sign*(.032*sway+.164*hurt+(.19+.085*Math.sin(h.phase))*fold+.073*falling-.078*kneel)+.078*weight-.047*support-.039*h.roll-lean-.037*wheel-.036*catchStep-.29*slide-.071*h.stopSide*hitch);
       // The pack stops first. Let the neck roll back into the hood a
       // fraction later; otherwise the head stays visibly raised at rest.
       const recline=fall(n,.66,.979);
       b.head.position.z=.038-.052*recline;
-      b.head.rotation.set(-.033+.184*check-.096*walk-.069*surge-.056*alert+.024*breath-.071*kneel-.21*hurt+.265*fold+.19*land-.71*recline-(heavy?.076:0)+.19*shrug-.059*wind,
-        -.083*h.chestBeat+.129*check+.95*lead-chestYaw+glance-.48*land*sign-.057*shift-.81*twist-sign*.37*approach-.45*recoilSide,
+      b.head.rotation.set(-.033+.184*check-.096*walk-.069*surge-.056*alert+.024*breath-.071*kneel-.21*hurt+.265*fold+.19*land-.71*recline-(heavy?.076:0)+.19*shrug-.059*wind+.13*gather,
+        -.083*h.chestBeat+.129*check+.95*lead-chestYaw+glance-.48*land*sign-.057*shift-.81*twist-sign*.37*approach-.45*recoilSide+.12*h.stopSide*gather,
         -.095*hurt*sign+.07*sign*land+.016*support+.022*h.roll+.68*lean-.042*shift+.023*catchStep+.17*spill*fall(n,.68,1));
       inv.copy(b.hips.quaternion).invert();
       for(const f of h.feet){
@@ -1338,14 +1381,19 @@ export function createCast(T,scene){
         const toe=legPose(h,f,footX,footY,footZ,land,reach);
         // Project the centre of the rubber sole, including its toe-out and
         // heel roll. The ankle joint itself sits 68 mm behind that centre.
-        v.set(0,-.095,.068).applyQuaternion(sole);
+        // Shorten and bias the soft contact toward the nearer end of
+        // a tilted sole; the boot is never displaced to fake this.
+        const rock=clamp(f.pitch*3,-1,1)*(1-reach);
+        v.set(0,-.095,.068+.043*rock).applyQuaternion(sole);
         const lift=fall(f.lift,.002,.109)*(1-reach),scale=h.body.scale.x;
         patch(h.floor,s<0?4:8,(footX+v.x)*scale,(footZ+v.z)*scale,
-          (.426+.156*lift)*scale,(.565+.146*lift)*scale,
+          (.426+.156*lift)*scale,(.565+.146*lift-.083*Math.abs(rock))*scale,
           (.949-.821*lift)*(1-.58*reach),sx,sz,toe,ground,tx,tz);
         const arm=b['upper'+s],elbow=b['fore'+s],palm=b['hand'+s];
         const leading=s===1,brace=s===sign;
-        const hold=leading?(runner?.32:heavy?.48:.67):(runner?.17:heavy?.11:.32);
+        // At rest keep an elbow close to the ribs instead of holding
+        // both arms horizontally. The sleeve readout turns to the face.
+        const hold=leading?(runner?.25:heavy?.34:.41):(runner?.105:heavy?.09:.19);
         // One arm carries more weight. Vary the reach as that shoulder
         // comes across the direction of travel; let the elbow trail the hand-off.
         const step=s*(.19*m+.47*h.chestBeat+.34*h.armBeat);
@@ -1357,25 +1405,42 @@ export function createCast(T,scene){
         const carry=(leading?.066:.016)+.087*sign*s+.072*sway+(heavy?.068:0);
         // Brief unsynchronised checks on the forearm display. The shoulders
         // lead and the wrist follows rather than both arms moving as one.
-        const raise=carry*(1-alert)+hold*alert*(1-(runner?.47:.18)*walk-(leading?.38:.56)*free)+check*(leading?.37:-.095);
+        const raise=carry*(1-alert)+hold*alert*(1-(runner?.47:.18)*walk-(leading?.38:.56)*free)+check*(leading?.26:-.095);
         // Each sleeve trails the torso independently, then comes to rest
         // alongside the hips rather than remaining suspended above the floor.
         const delay=brace?0:.065;
         const release=fall(n,.54+delay,.92+delay);
         const lag=fall(n,.61+delay,.935+delay);
         const reflex=shrug+.62*s*recoilSide;
-        arm.position.y=.442+inhale+.031*reflex;
-        arm.position.z=-.027*reflex+.011*wind;
-        arm.rotation.set(mix(-raise+swing-.28*hurt-(brace?.73:.015)*kneel-(leading?.63:-.13)*h.shoulder+s*.052*catchStep,
-          -.10+.074*s*sign,falling)+release*(.46-.137*s*spill-.074*s*sign),s*(-.105-alert*(leading?.39:.16)*(1-.72*free)+.046*sway-.32*approach*(brace?1:0)),
-          s*(.083+.03*walk+.066*Math.abs(wheel)+.061*settle+.044*Math.abs(side)*(1-falling)+(leading?.12:.051)*alert+.165*hurt+.55*fold+(.39+.245*s*spill)*land+.13*kneel)+.036*weight);
-        elbow.rotation.set(mix(-.327-.148*(leading?1:0)-.19*walk-.127*sign*s-.058*breath-.15*check+.164*reachBack+.062*free-.068*settle+.11*s*(wheel-trail)-
-          (leading?.35:runner?.47:heavy?.24:.56)*alert-.19*hurt+(leading?.35:.18)*h.cuff-.26*approach,
-          -.041+.102*s*spill,lag),s*(.075+.19*alert),-s*(.063+(leading?.191:.16)*alert+.064*walk+.061*sway+.18*approach*(brace?1:0)));
-        palm.rotation.set(.052*breath+.12*alert-.113*s*h.wristBeat-.14*(h.cuff-h.shoulder)-.18*lag,-s*.182+check*(leading?.43:0),s*(.037+.091*alert+.26*lag));
-        arm.rotation.z+=s*(.26*reflex-.066*unwind+.052*wind);
-        elbow.rotation.x+=-.42*reflex-.16*unwind+.13*wind;
-        palm.rotation.z+=s*(.42*unwind+.093*wind);
+        // A flexed running arm carries the glove above the side pocket.
+        // Different loads change the bend. Compute the full blended Euler
+        // before setting each joint to update its quaternion just once.
+        const drive=walk*(runner?.48:heavy?.22:.34);
+        const pull=s===h.stopSide?hitch:0,foldIn=s===h.stopSide?gather:0;
+        const counter=hitch-pull;
+        const rest=alert*(1-walk);
+        const shoulder=(leading?.63:-.13)*h.shoulder;
+        const forearm=(leading?.35:.18)*h.cuff;
+        arm.position.y=.442+inhale+.031*reflex+.034*pull;
+        arm.position.z=-.027*reflex+.011*wind+.019*pull;
+        const armX=mix(-raise+swing-.28*hurt-(brace?.73:.015)*kneel-shoulder+s*.052*catchStep,
+          -.10+.074*s*sign,falling)+release*(.46-.137*s*spill-.074*s*sign);
+        const armY=s*(-.105-alert*(leading?.39:.16)*(1-.72*free)+.046*sway-.32*approach*(brace?1:0)
+          -(leading?.23:.05)*check-.12*rest);
+        const armZ=s*(.083+.03*walk+.066*Math.abs(wheel)+.061*settle+.044*Math.abs(side)*(1-falling)
+          +(leading?.12:.051)*alert+.165*hurt+.55*fold+(.39+.245*s*spill)*land+.13*kneel)+.036*weight;
+        arm.rotation.set(mix(armX,-.38+.087*sign-shoulder,pull)+.27*counter,
+          mix(armY,-s*.59,foldIn),
+          mix(armZ,s*.20,pull)+s*(.26*reflex-.066*unwind+.052*wind+.14*(drive+counter)));
+        const foreX=mix(-.327-.148*(leading?1:0)-.19*walk-.127*sign*s-.058*breath-.15*check+.164*reachBack+.062*free
+          -.068*settle+.11*s*(wheel-trail)-(leading?.35:runner?.47:heavy?.24:.56)*alert-.19*hurt+forearm
+          -.26*approach-rest*(leading?.32:.106),-.041+.102*s*spill,lag);
+        const foreZ=-s*(.063+(leading?.191:.16)*alert+.064*walk+.061*sway+.18*approach*(brace?1:0));
+        elbow.rotation.set(mix(foreX,-2.16+.083*sign+forearm,foldIn)
+            -.42*reflex-.16*unwind+.13*wind-drive*(1-.24*step+.13*s*sign),
+          s*(.075+.19*alert),mix(foreZ,-s*.25,foldIn));
+        palm.rotation.set(.052*breath+.12*alert-.113*s*h.wristBeat-.14*(h.cuff-h.shoulder)-.18*lag-.26*foldIn,
+          -s*.182+check*(leading?.43:0)+s*.52*foldIn,s*(.037+.091*alert+.26*lag+.42*unwind+.093*wind));
       }
       patch(h.floor,0,0,-land*.095,.89+land*.44,1.09+land*1.61,.146+.62*land+.058*kneel,sx,sz);
       const glow=h.lamp.color;

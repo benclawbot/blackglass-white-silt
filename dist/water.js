@@ -16,7 +16,8 @@ export function installWater(T,scene,renderer,world){
  const normal=new T.Vector3(0,1,0), plane=new T.Plane(), pos=new T.Vector3(x,y,z);
  const refpos=new T.Vector3(), target=new T.Vector3(), cameraDir=new T.Vector3(), cameraUp=new T.Vector3();
  const rotation=new T.Matrix4(), q=new T.Vector4(), cv=new T.Vector4(), lastPos=new T.Vector3(Infinity,Infinity,Infinity), lastDir=new T.Vector3();
- const inside=new T.Vector3();
+ const inside=new T.Vector3(),frustum=new T.Frustum();
+ const footprint=new T.Sphere(pos,Math.hypot(sx,sz)+.045);
  const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.FrontSide,uniforms:{mirrorMap:{value:t.texture},mapCoord:{value:UV},clock:{value:0},mirrorReady:{value:0}},
  vertexShader:`uniform mat4 mapCoord;varying vec2 vP;varying vec3 vW;varying vec4 vProjected;
  void main(){vP=uv*2.-1.;vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vProjected=mapCoord*w;gl_Position=projectionMatrix*viewMatrix*w;}`,
@@ -45,8 +46,11 @@ export function installWater(T,scene,renderer,world){
    q+=waves*mix(.00062,.00014,shelf);
    vec2 d=vec2(mix(.0014,.0042,shelf),.0011);
    vec2 crop=clamp(q,vec2(.007),vec2(.993));
-   vec3 reflected=texture2D(mirrorMap,crop).rgb*.64;
-   reflected+=(texture2D(mirrorMap,crop+d).rgb+texture2D(mirrorMap,crop-d).rgb)*.18;
+   vec3 reflected=vec3(0.);
+   if(mirrorReady>.001){
+     reflected=texture2D(mirrorMap,crop).rgb*.64;
+     reflected+=(texture2D(mirrorMap,crop+d).rgb+texture2D(mirrorMap,crop-d).rgb)*.18;
+   }
    vec3 mud=mix(vec3(.026,.029,.030),vec3(.054,.058,.057),deposits);
    float graze=pow(1.-max(.0,normalize(cameraPosition-vW).y),4.);
    float viewport=smoothstep(.007,.045,min(min(q.x,q.y),1.-max(q.x,q.y)));
@@ -61,15 +65,30 @@ export function installWater(T,scene,renderer,world){
    #include <colorspace_fragment>
  }`});
  const mesh=new T.Mesh(new T.PlaneGeometry(sx*2,sz*2),mat);mesh.rotation.x=-Math.PI/2;mesh.position.copy(pos);mesh.renderOrder=3;scene.add(mesh);
- let last=-100;
- return {update(camera,now,quiet,mobile=false){
+ let last=-100, time=-1, failed=false, captured=false, mix=0;
+ return {update(camera,now,quiet,mobile=false,pressured=false){
   mat.uniforms.clock.value=quiet?0:now;
+  const fade=quiet?1:Math.max(0,Math.min(.05,time<0?1/60:now-time))*9.6;time=now;
+  if(pressured||failed){
+   // Keep the bounded sediment and ice, but drop the extra world draw.
+   // Fade the old image, never try to reflect an incomplete target.
+   mix=Math.max(0,mix-fade);
+   mat.uniforms.mirrorReady.value=mix;
+   return;
+  }
+  if(captured){
+    mix=Math.min(1,mix+fade);
+    mat.uniforms.mirrorReady.value=mix;
+  }
   if(camera.position.y<=y+.05)return;
   inside.copy(pos).project(camera);
   if(inside.z<-1||inside.z>1.2||Math.abs(inside.x)>1.43||Math.abs(inside.y)>1.50||camera.position.distanceToSquared(pos)>190)return;
+  raw.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+  if(!frustum.setFromProjectionMatrix(raw).intersectsSphere(footprint))return;
   camera.getWorldDirection(cameraDir);
-  if(now-last<(mobile?.117:.06)&&(last>=0))return;
-  if(now-last<.56&&camera.position.distanceToSquared(lastPos)<.0009&&cameraDir.dot(lastDir)>.9992)return;
+  const visibleFor=quiet?Infinity:mobile?.88:.56;
+  if(now-last<(mobile?.145:.06)&&last>=0)return;
+  if(now-last<visibleFor&&camera.position.distanceToSquared(lastPos)<.0009&&cameraDir.dot(lastDir)>.9992)return;
   last=now;lastPos.copy(camera.position);lastDir.copy(cameraDir);
   rotation.extractRotation(camera.matrixWorld);cameraUp.copy(camera.up).applyMatrix4(rotation).reflect(normal);
   refpos.copy(camera.position);refpos.y=2*y-refpos.y;
@@ -88,7 +107,13 @@ export function installWater(T,scene,renderer,world){
   mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
   const previous=renderer.getRenderTarget(), auto=renderer.autoClear;
   mesh.visible=false;
-  try{renderer.setRenderTarget(t);renderer.autoClear=true;renderer.render(scene,mirror);mat.uniforms.mirrorReady.value=1;}
-  finally{renderer.setRenderTarget(previous);renderer.autoClear=auto;mesh.visible=true;}
+  try{
+    renderer.setRenderTarget(t);renderer.autoClear=true;renderer.render(scene,mirror);
+    if(!captured){captured=true;mix=1;}
+    mat.uniforms.mirrorReady.value=mix;
+  }catch{
+    failed=true;captured=false;mix=0;
+    mat.uniforms.mirrorReady.value=0;
+  }finally{renderer.setRenderTarget(previous);renderer.autoClear=auto;mesh.visible=true;}
  }};
 }

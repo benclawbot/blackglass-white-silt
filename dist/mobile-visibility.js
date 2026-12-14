@@ -128,12 +128,25 @@ export function installMobileVisibility(T,scene,camera){
        !obj.material.transparent&&(original||obj.name.startsWith('Works / '))){
       chunks.push(staticBatch(T,obj));
     }
-    if(obj.geometry?.index&&(obj.name==='Wet aggregate, silt and slush'||obj.name==='Works / frozen aggregate')){
+    // The wash's 8k+ trunk triangles are a single unindexed soup.
+    // Add only a compact identity index. Keep every vertex, winding and
+    // colour exactly as authored, including duplicated seams.
+    if(original&&obj.name==='Rime-blackened trunks'&&!obj.geometry.index){
+      const size=obj.geometry.attributes.position.count;
+      const order=size<65536?new Uint16Array(size):new Uint32Array(size);
+      for(let i=0;i<size;i++)order[i]=i;
+      obj.geometry.setIndex(new T.BufferAttribute(order,1));
+      chunks.push(staticIndex(T,obj,90));
+    }else if(sector&&obj.geometry?.index&&obj.name==='Works / field notes'){
+      chunks.push(staticIndex(T,obj,6));
+    }else if(obj.geometry?.index&&(obj.name==='Wet aggregate, silt and slush'||obj.name==='Works / frozen aggregate')){
       chunks.push(staticIndex(T,obj));
     }else if(obj.geometry?.index&&leaves.has(obj.name)){
       chunks.push(staticIndex(T,obj,12)); // paired, intersecting atlas cards
     }else if(sector&&obj.geometry?.index&&obj.name.startsWith('Ground traces / ')){
-      chunks.push(staticIndex(T,obj,48));
+      // Keep whole paper scraps (11 tris) and fragments (8 tris) together
+      // instead of spanning remote clusters with a single bounding box.
+      chunks.push(staticIndex(T,obj,obj.name.endsWith('/ archive')?33:24));
     }
     // Both distant sky shaders explicitly write clip.xyww. Draw them at
     // clear depth after the opaque world so covered sky samples can fail
@@ -165,11 +178,27 @@ export function installMobileVisibility(T,scene,camera){
   const ready=scene.getObjectByName('Inlet • water-cut outcrops');
   if(ready)cuts(ready);
   else scene.addEventListener('childadded',onAdded);
+  // High's static sun bakes once, then reuses the same shadow texture.
+  // Only skip camera clipping when Three can actually draw a shadow pass.
+  // Check *all* visible lights, including any newly attached after start;
+  // unknown or unbaked states always take the conservative path.
+  let hasCaster,needsBake;
+  function inspectLight(light){
+    if(!light.isLight||!light.castShadow)return;
+    hasCaster=true;
+    const shadow=light.shadow;
+    if(!shadow?.map||shadow.autoUpdate!==false||shadow.needsUpdate!==false)needsBake=true;
+  }
+  function shadowPass(){
+    hasCaster=needsBake=false;
+    scene.traverseVisible(inspectLight);
+    return !hasCaster||needsBake;
+  }
   scene.onBeforeRender=function(renderer,world,eye,target){
     before?.call(this,renderer,world,eye,target);
     // A puddle sees a different view. Shadow casters outside the player's
     // view can affect it too, so these passes keep their complete geometry.
-    if(eye!==camera||target||renderer.shadowMap?.enabled){
+    if(eye!==camera||target||(renderer.shadowMap?.enabled&&shadowPass())){
       if(clipped){for(const update of chunks)update(null);clipped=false;}
       return;
     }

@@ -10,12 +10,13 @@ const BUDGETS={
 };
 export function createRenderBudget(){
   let preset="auto";
-  let long=false;
+  let long=false,recovery=5,trial=0;
   let level=4, count=0, sum=0, late=0, worst=0, slow=0, good=0, hard=0, severe=0;
-  function reset(){
+  function restartWindow(){
     count=sum=late=worst=slow=good=hard=severe=0;
     long=false;
   }
+  function reset(){restartWindow();trial=0;recovery=5;}
   function setPreset(next){
     preset=Object.hasOwn(BUDGETS,next)?next:'auto';
     reset();
@@ -24,18 +25,18 @@ export function createRenderBudget(){
     if(preset!=='auto')return false;
     // Exclude background tabs, live resize stalls and startup timestamps.
     if(!Number.isFinite(ms) || ms<3){reset();return false}
-    // A one-off wake-up or shader compile should not trigger a drop.
-    // Persistent stalls still count, with bounded weight per sample.
-    if(ms>160){
-      if(!long){reset();long=true;return false}
-      ms=160;
-    }else long=false;
+    // A true resume starts a clean window. Shorter visible hitches during
+    // a pan must not erase *all* of the poor cadence that preceded them.
+    // Bound their weight, then trim one outlier below.
+    if(ms>1000&&!long){reset();long=true;return false}
+    long=ms>1000;
+    ms=Math.min(160,ms);
     count++;sum+=ms;worst=Math.max(worst,ms);if(ms>27)late++;
     if(sum<540)return false;
     // Ignore the single worst frame per window: one GC or texture upload
     // isn't sustained pressure. This estimates cadence, not temperature.
     const msPerFrame=(sum-worst)/(count-1);
-    const struggling=msPerFrame>1000/55 || late/count>.22;
+    const struggling=msPerFrame>1000/55 || (late-(worst>27?1:0))/(count-1)>.22;
     const free=sum/count<17.7 && late===0;
     count=sum=late=worst=0;
     good=free?good+1:0;slow=struggling?slow+1:0;
@@ -44,10 +45,21 @@ export function createRenderBudget(){
     // Reserve the two smallest scales for continued overload (<45 / <30).
     // Keep presenting every frame; do not skip animations or input ticks.
     const floor=severe>=3?0:hard>=3?1:2;
-    const target=slow>=2 && level>floor ? level-1 : good>=5 ? Math.min(RATIOS.length-1,level+1) : level;
-    if(target===level)return false;
+    const target=slow>=2 && level>floor ? level-1 : good>=recovery ? Math.min(RATIOS.length-1,level+1) : level;
+    // Repeated sprints across the same expensive view used to toggle the
+    // surface size every few seconds. If a promotion fails quickly, wait
+    // for longer sustained headroom; never delay a necessary downshift.
+    if(target===level){
+      if(trial>0&&--trial===0)recovery=5;
+      return false;
+    }
+    if(target>level)trial=5;
+    else{
+      recovery=trial>0?Math.min(20,recovery*2):5;
+      trial=0;
+    }
     level=target;
-    reset();
+    restartWindow();
     return true;
   }
   function ratio(dpr,width,height,touch){
@@ -64,5 +76,20 @@ export function createRenderBudget(){
     // able to back off too, without supersampling the hardware ceiling.
     return Math.min(device,pixelCap,Math.min(device,base,pixelCap)*RATIOS[level]);
   }
-  return {sample,reset,ratio,setPreset,edgeEligible:()=>preset!=='low'&&(preset!=='auto'||level===RATIOS.length-1),pressured:()=>preset==="auto"&&level<=2};
+  // Three's setPixelRatio calls setSize internally, using the *previous*
+  // orientation. Allocate the new surface only once, and not at all when
+  // the adaptive step is already clamped by the device or total pixel cap.
+  let surface, cssWidth, cssHeight, pixelRatio;
+  function resize(renderer,dpr,width,height,touch){
+    const next=ratio(dpr,width,height,touch);
+    if(surface===renderer&&cssWidth===width&&cssHeight===height&&pixelRatio===next)return false;
+    if(renderer.setDrawingBufferSize)renderer.setDrawingBufferSize(width,height,next);
+    else{
+      renderer.setPixelRatio(next);
+      renderer.setSize(width,height,false);
+    }
+    surface=renderer;cssWidth=width;cssHeight=height;pixelRatio=next;
+    return true;
+  }
+  return {sample,reset,ratio,resize,setPreset,edgeEligible:()=>preset!=='low'&&(preset!=='auto'||level===RATIOS.length-1),pressured:()=>preset==="auto"&&level<=2};
 }

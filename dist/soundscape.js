@@ -80,6 +80,21 @@ function decodePCM(data,out){
   return out;
 }
 
+// Neither field recording ends on the sample it starts with. Blend the last
+// ~80 ms towards the *intro*, then loop into the untouched next sample. Only
+// the first play includes that intro. A complementary fade cannot add gain.
+function joinLoop(pcm,rate){
+  let n=Math.round(.08*rate);
+  for(let i=n-128,end=n+128;i<=end;i++){
+    if(Math.abs(pcm[i]-pcm[i-1])<Math.abs(pcm[n]-pcm[n-1]))n=i;
+  }
+  for(let i=0;i<n;i++){
+    const j=pcm.length-n+i;
+    pcm[j]+=(pcm[i]-pcm[j])*smooth(0,n-1,i);
+  }
+  return n/rate;
+}
+
 // Bake three layers together once per local arc variant. One foreground voice
 // per event leaves the remaining slots for dialogue-free cues and movement.
 // The fourth layer (a position-dependent return) stays live on the two sends.
@@ -141,20 +156,27 @@ function surface({x,z}){
 // Mix snapshots for the authored locations. The same local sample bank and
 // three voices stay resident; rooms change width, timbre and landmarks.
 const sectorMix={
-  relay:{damp:.02,motor:.00,rate:.68,cut:850,floor:'frost',air:1.26,accent:'strain'},
-  pumps:{damp:.74,motor:.089,rate:.68,cut:1200,floor:'slush',air:.59,accent:'hiss'},
-  kilns:{damp:.38,motor:.095,rate:.56,cut:1720,floor:'rock',air:.69,accent:'strain'},
-  glass:{damp:.81,motor:.007,rate:1.19,cut:4300,floor:'floor',air:.66,accent:'clatter'},
-  freight:{damp:.17,motor:.025,rate:.77,cut:2150,floor:'floor',air:1.00,accent:'clatter'},
-  turbine:{damp:.01,motor:.12,rate:.82,cut:1660,floor:'rock',air:1.19,accent:'strain'},
-  reservoir:{damp:.066,motor:.006,rate:.49,cut:390,floor:'frost',air:1.36,accent:'hiss'},
-  archive:{damp:.91,motor:.016,rate:.97,cut:1900,floor:'floor',air:.40,accent:'clatter'},
-  lift:{damp:.93,motor:.108,rate:.43,cut:720,floor:'floor',air:.46,accent:'strain'},
-  beacon:{damp:.027,motor:.013,rate:1.05,cut:1300,floor:'slush',air:1.51,accent:'hiss'}
+  relay:{damp:.02,motor:.00,rate:.68,cut:850,floor:'frost',air:1.26,accents:['squelch','strain','wire'],reply:'relay',pitch:1.04},
+  pumps:{damp:.74,motor:.089,rate:.68,cut:1200,floor:'slush',air:.59,accents:['drip','spray0','hiss'],reply:'prime',pitch:.96},
+  kilns:{damp:.38,motor:.095,rate:.56,cut:1720,floor:'rock',air:.69,accents:['hiss','strain','clatter'],reply:'hiss',pitch:1.11},
+  glass:{damp:.81,motor:.007,rate:1.19,cut:4300,floor:'floor',air:.66,accents:['wire','drip','clatter'],reply:'online',pitch:1.21},
+  freight:{damp:.17,motor:.025,rate:.77,cut:2150,floor:'floor',air:1.00,accents:['clatter','strain','lever'],reply:'clatter',pitch:.93},
+  turbine:{damp:.01,motor:.12,rate:.82,cut:1660,floor:'rock',air:1.19,accents:['strain','hiss','wire'],reply:'online',pitch:.87},
+  reservoir:{damp:.066,motor:.006,rate:.49,cut:390,floor:'frost',air:1.36,accents:['ice','strain','spray1'],reply:'relay',pitch:.88},
+  archive:{damp:.91,motor:.016,rate:.97,cut:1900,floor:'floor',air:.40,accents:['lever','cloth2','squelch'],reply:'lever',pitch:1.09},
+  lift:{damp:.93,motor:.108,rate:.43,cut:720,floor:'floor',air:.46,accents:['strain','clatter','hiss'],reply:'prime',pitch:.79},
+  beacon:{damp:.027,motor:.013,rate:1.05,cut:1300,floor:'slush',air:1.51,accents:['squelch','wire','ice'],reply:'relay',pitch:1.19}
+};
+// Resonances missing from the small location bank. Each partial is
+// [delay, initial Hz, Hz/second, level, decay]. Bake on first use only.
+const resonance={
+  drip:[[0,583,2810,.55,31],[.018,935,1875,.18,36],[.173,773,3030,.37,33],[.49,539,2860,.19,29]],
+  wire:[[0,1091,0,.35,6],[0,1095,0,.17,5],[.012,2217,-4,.19,13],[.071,763,-3,.21,6]],
+  ice:[[0,238,-320,.31,7],[.01,570,-701,.38,9],[.075,957,-1240,.27,11],[.22,370,-355,.21,12]]
 };
 function createGraph(ctx,initialStrength){
   let strength=0,mic=null;
-  const buffer=new Map();
+  const buffer=new Map(),joins=new Map();
   let action=null;
   function actionLayer(){
     if(!action){
@@ -165,6 +187,16 @@ function createGraph(ctx,initialStrength){
   }
   function audio(key){
     if(buffer.has(key))return buffer.get(key);
+    if(resonance[key]){
+      const rate=12000,b=ctx.createBuffer(1,rate*.8,rate),d=b.getChannelData(0);
+      for(const [delay,hz,sweep,level,decay] of resonance[key]){
+        for(let i=Math.round(delay*rate);i<d.length;i++){
+          const t=i/rate-delay,fade=Math.min(1,t*300,(d.length-1-i)/360);
+          d[i]+=level*Math.sin(2*Math.PI*t*(hz+.5*sweep*t))*Math.exp(-decay*t)*fade;
+        }
+      }
+      buffer.set(key,b);return b;
+    }
     if(key==='signal'){
       // Two ceramic notes in one short mono buffer. Clearly pitched on phone
       // speakers and distinct from the dull clicks during a hold.
@@ -200,6 +232,7 @@ function createGraph(ctx,initialStrength){
     }
     const data=atob(code),b=ctx.createBuffer(1,data.length*2,rate);
     const pcm=decodePCM(data,b.getChannelData(0));
+    if(key==='drift'||key==='fan')joins.set(key,joinLoop(pcm,rate));
     if(key.startsWith('arc'))stampArc(pcm,rate,actionLayer(),Number(key.slice(3)));
     buffer.set(key,b);
     return b;
@@ -351,25 +384,43 @@ function createGraph(ctx,initialStrength){
     };
     src.start(at);
   }
+  // Accumulate buffer time, not page time. Track the fan's exponential rate
+  // changes at the existing low-frequency ambience tick. Pause, mute and
+  // interrupted devices freeze these cursors without keeping sources alive.
+  const cursors=[],motorTau=.23;
+  function advance(cursor,at){
+    const dt=Math.max(0,at-cursor.at),delta=cursor.speed-cursor.target;
+    const decay=Math.exp(-dt/motorTau);
+    cursor.offset+=cursor.target*dt+delta*motorTau*(1-decay);
+    cursor.speed=cursor.target+delta*decay;cursor.at=at;
+  }
   function loop(key,speed,panAt,offset,sendTo=null){
     const src=ctx.createBufferSource(),vol=volume(0),pos=pan(panAt),tone=ctx.createBiquadFilter();
     tone.type='lowpass';tone.frequency.value=3500;tone.Q.value=-2;
-    src.buffer=audio(key);src.playbackRate.value=speed;src.loop=true;
+    src.buffer=audio(key);src.loop=true;src.loopStart=joins.get(key);
+    const cursor=(cursors[loops.length]??={speed,target:speed,offset});
+    const end=src.buffer.duration;
+    if(cursor.offset>=end)cursor.offset=src.loopStart+(cursor.offset-end)%(end-src.loopStart);
+    src.playbackRate.value=cursor.speed;
     src.connect(tone);tone.connect(vol);vol.connect(pos);pos.connect(ambience);
     if(sendTo)vol.connect(sendTo);
     src.onended=()=>{src.disconnect();tone.disconnect();vol.disconnect();pos.disconnect()};
-    src.start(now(),offset);
-    loops.push({src,vol,pos,tone});
+    cursor.at=now();
+    src.start(cursor.at,cursor.offset);
+    if(cursor.target!==cursor.speed)gainTo(src.playbackRate,cursor.target,motorTau);
+    loops.push({src,vol,pos,tone,cursor});
   }
   function start(){
     if(loops.length)return;
     loop('drift',.961,-.69,0);loop('drift',1.036,.69,5.7);
     loop('fan',.91,0,0,body);
   }
-  function stop(hard=false){
+  function stop(hard=false,reset=false){
     for(const v of voices)retire(v,hard);
-    for(const L of loops){silence(L.vol);L.src.stop(now()+(hard?0:.026))}
+    const at=now();
+    for(const L of loops){advance(L.cursor,at);silence(L.vol);L.src.stop(at+(hard?0:.026))}
     loops.length=0;
+    if(reset)cursors.length=0;
     condition(1);
   }
   function beds(t,indoors,generator,pitch,bearing,opening,cutoff,wind=1,drive=0){
@@ -391,7 +442,9 @@ function createGraph(ctx,initialStrength){
       const width=(.69-.415*indoors)*(1-.46*strength);
       gainTo(l.pos.pan,opening-width,.108);gainTo(r.pos.pan,opening+width,.108);
     }
-    gainTo(m.vol.gain,generator,.131);gainTo(m.src.playbackRate,pitch,.23);
+    gainTo(m.vol.gain,generator,.131);
+    advance(m.cursor,now());m.cursor.target=pitch;
+    gainTo(m.src.playbackRate,pitch,motorTau);
     gainTo(m.tone.frequency,cutoff,.096);
     if(m.pos.pan)gainTo(m.pos.pan,bearing*(1-.36*strength),.108);
     gainTo(yard.gain,.29-indoors*.251,.088);gainTo(room.gain,.47*indoors,.076);
@@ -410,7 +463,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
   let prev=null,actors=new Map(),nextStep=.36,foot=-1,lastSpeed=0,sinceTick=0;
   let nextAir=3.3,effort=0,breath=0,elapsed=0,listener={x:0,z:6,heading:0};
   let nextTurn=0,fabricCooldown=0,lastPass=0;
-  let micStrength=0,nextRadio=0,nextPose=0;
+  let micStrength=0,nextRadio=0,nextPose=0,nextTick=0,lastAccent=-1;
   function setBodycam(amount=0){
     micStrength=Number.isFinite(amount)?clamp(amount):0;
     graph?.setBodycam(micStrength);
@@ -530,7 +583,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
     if(reset){
       prev=null;actors.clear();variants.clear();nextStep=.36;foot=-1;
       sinceTick=elapsed=lastSpeed=effort=breath=nextTurn=fabricCooldown=lastPass=0;
-      nextAir=3.3;nextRadio=nextPose=0;active=false;graph?.stop(!running());
+      nextAir=3.3;nextRadio=nextPose=nextTick=0;lastAccent=-1;active=false;graph?.stop(!running(),true);
     }
     hidden=!!doc?.hidden;playing=true;observe();
     if(wanted())return unlock();
@@ -753,18 +806,69 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
   }
   function sectorSounds(s,p){
     if(!prev||s.screen)return;
-    if(s.cleared>prev.cleared){
-      spatial('online',prev.station||p,.37,1.02,4);
+    // Boarding on arrival can advance directly to 'exit' in the same
+    // simulation tick. Give the arrival priority over a second receipt.
+    if(prev.action==='lift'&&prev.countdown>0&&s.remaining===0){
+      graph.clip('signal',.155,0,.73,4);
       return;
     }
-    if(s.action==='lift'&&prev.countdown>0&&s.remaining===0)
-      graph.clip('signal',.155,0,.73,4);
+    if(s.cleared>prev.cleared){
+      // Free-order pickups can complete before the new target has ever
+      // been painted. Don't send that receipt to a ring across the map.
+      const at=prev.station&&distance(prev.station)<1.7?prev.station:p;
+      const pickup=prev.action==='pickup';
+      spatial(pickup?'lever':mix.reply,at,.295,pickup?1.16:mix.pitch,4);
+      return;
+    }
+    if(prev.action==='race'&&s.action==='recharge'){
+      graph.clip('lever',.16,0,.76,4);return;
+    }
+    if(prev.action==='recharge'&&s.action==='race'){
+      graph.clip('prime',.21,0,1.14,4);return;
+    }
+    if(s.action==='deduce'&&prev.action==='deduce'&&prev.stationId!==s.stationId&&
+        s.stationStates?.[prev.stationId]==='locked'){
+      graph.clip('lever',.16,0,.76,4);return;
+    }
     if(s.stationId!==prev.stationId||s.action!==prev.action)return;
     // React to the simulation's actual window edges, never a changing
     // caption or a wall-clock timeout. Muted frames consume the edges too.
     const heat=s.action==='heat'&&prev.progress<.5&&s.progress>=.5&&s.progress<=.85;
     const pulse=s.action==='pulse'&&s.windowOpen&&!prev.windowOpen;
-    if(heat||pulse)graph.clip('signal',.159,0,heat?.86:1,4);
+    if(heat||pulse){graph.clip('signal',.159,0,heat?.86:1,4);return}
+    if(s.action==='race'){
+      if(prev.countdown>2&&s.remaining<=2)graph.clip('click',.15,0,1.37,3);
+      else if(prev.countdown>5&&s.remaining<=5)graph.clip('click',.13,0,.97,3);
+      return;
+    }
+    // Short, separated tactile cues. Direction helps on headphones, with
+    // pitch and timing still readable in mono. Don't beep per degree or
+    // for rapid finger jitter. Never replace a timed signal with a tick.
+    if(elapsed<nextTick||s.action==='pulse')return;
+    const angle=s.alignment;
+    if(s.action==='align'&&Number.isFinite(angle)&&!s.progress&&
+        (!Number.isFinite(prev.alignment)||(Math.abs(angle)<.72&&Math.abs(prev.alignment)>=.72))){
+      graph.clip('click',.108,-.58*Math.sign(angle),Math.abs(angle)<.72?1.15:.87,2);
+    }else if(prev.progress>=.25&&s.progress===0){
+      graph.clip('click',.125,0,.68,3,0,1700);
+    }else if(prev.progress<.15&&s.progress>=.15){
+      graph.clip('click',.105,0,.95,2);
+    }else if((s.action==='still'||s.action==='align')&&prev.progress<.64&&s.progress>=.64){
+      graph.clip('click',.106,0,1.28,2);
+    }else return;
+    nextTick=elapsed+.24;
+  }
+  function sectorAir(s,p){
+    // These are occasional one-shots, never another continuous emitter.
+    // First use the room's signature. Then cycle among its other sounds
+    // without repeating the last one, localising nearby station sounds.
+    const n=mix.accents.length;
+    lastAccent=lastAccent<0?0:(lastAccent+1+Math.floor(Math.random()*(n-1)))%n;
+    const key=mix.accents[lastAccent],side=nextAir%2<1?1:-1;
+    const at=s.station&&distance(s.station)<6?s.station:{x:p.x+3.9*side,z:p.z-2.1};
+    const rate=(resonance[key]?1:mix.rate+.22)*(.925+.15*Math.random());
+    spatial(key,at,.053+mix.motor*.14,rate,1);
+    nextAir=elapsed+7.4+3.4*Math.random();
   }
   function update(dt,p,s,cast,stepPulse,remaining=0,focus=0){
     if(!playing||disposed||!s||!p||!Number.isFinite(dt))return;
@@ -809,17 +913,13 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
       }
       if(mix){
         sectorSounds(s,p);
-        if(elapsed>=nextAir){
-          const side=nextAir%2<1?1:-1;
-          spatial(mix.accent,{x:p.x+4.6*side,z:p.z-4},.06+mix.motor*.18,mix.rate+.22,1);
-          nextAir=elapsed+7.4+3.4*Math.random();
-        }
+        if(elapsed>=nextAir)sectorAir(s,p);
       }else{castSounds(s,cast);setpieces(s)}
     }else actors.clear();
     if(!prev)prev={};
     prev.x=p.x;prev.z=p.z;prev.heading=p.heading||0;
     prev.remaining=remaining;prev.focus=focus;
-    prev.windowOpen=s.windowOpen;prev.countdown=s.remaining;prev.action=s.action;prev.stationId=s.stationId;
+    prev.windowOpen=s.windowOpen;prev.countdown=s.remaining;prev.action=s.action;prev.stationId=s.stationId;prev.alignment=s.alignment;
     prev.caption=s.caption;prev.cleared=s.cleared;prev.station=s.station;prev.phase=s.phase;prev.stage=s.stage;prev.progress=s.progress;
     prev.open=s.total>0&&s.cleared>=s.total&&(s.stage==='gate'||s.stage==='done');
   }
