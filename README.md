@@ -152,3 +152,16 @@ show sustained headroom. Low, desktop, pause, incompatible and overloaded
 devices keep the original rendering path. The debug overlay shows AA
 only when the pass is active. A single bounded temporary buffer is
 released when the filter switches off. No SSAO, MSAA or gameplay changes.
+
+## Checkpoint V17 — launch readiness
+
+Begin Mission now waits for all ten base terrain textures and the first
+successful scene draw. The title counts actual image loads, not estimated
+download time. Three optional outcrop files (1,084,550 bytes) load afterward
+and never block launch. A missing engine or terrain file gives a retry
+message. No new assets, controls or changes to mission logic.
+
+Repeat visits use the browser's HTTP cache with server ETag revalidation.
+There is no offline shell, permanent asset cache or service worker. Online
+access is still required and the browser can evict cached resources.
+Run `node --test tests/*.mjs` for the full offline regression suite.

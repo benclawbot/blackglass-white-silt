@@ -1,6 +1,6 @@
 // WHITE SILT • Stations 03–01, an abandoned aggregate wash on the edge of a storm.
 // All dimensions are metres; the route follows -Z. Materials are entirely local.
-export function buildWorld(T, scene, renderer) {
+export function buildWorld(T, scene, renderer, terrainManager) {
   const V = (x=0,y=0,z=0)=>new T.Vector3(x,y,z);
   const C = c=>new T.Color(c);
   let seed=0x3C3C8A6;
@@ -77,7 +77,7 @@ export function buildWorld(T, scene, renderer) {
     return true;
   }
   const world=new T.Group();world.name='White Silt / the wash';scene.add(world);
-  const load=new T.TextureLoader();
+  const load=new T.TextureLoader(terrainManager);
   function texture(name,color=true,repeat=1) {
     const t=load.load(new URL('./assets/terrain/'+name+'.webp',import.meta.url).href);
     if(color)t.colorSpace=T.SRGBColorSpace;

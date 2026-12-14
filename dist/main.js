@@ -13,6 +13,7 @@ import { createSoundscape } from './soundscape.js';
 import { createGraphicsControls } from './quality-policy.js';
 import { createRenderBudget } from './render-budget.js';
 import { createMobileEdges, createEdgeBudget } from './mobile-edges.js';
+import { createSceneLoad } from './scene-load.js';
 const $=id=>document.getElementById(id);
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const canvasHost=$('world'), hud=$('hud'), cover=$('cover'), end=$('end');
@@ -282,23 +283,38 @@ $('mute').addEventListener('click',()=>{
  text('mute',soundscape.muted?'SOUND OFF':'SOUND ON');
 });
 $('retry').addEventListener('click',event=>mode==='pause'?resume(event):begin(mode!=='win',event));$('reset').addEventListener('click',event=>begin(false,event));
+const startup=createSceneLoad(T,$,requestAnimationFrame);
 try{
  renderer=new T.WebGLRenderer({antialias:!mobile,alpha:false,powerPreference:'high-performance'});
- renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();ready=false;$('visuals').hidden=true;slate('title');text('state','Graphics paused. Reload this page to restart.');$('start').disabled=true;});
+ renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();ready=false;$('visuals').hidden=true;slate('title');startup.fail('Graphics paused. Reload this page to restart.');});
  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
  renderer.shadowMap.enabled=!mobile;renderer.shadowMap.type=T.PCFSoftShadowMap;
- canvasHost.prepend(renderer.domElement);zoomSize();
+ renderer.domElement.hidden=true;canvasHost.prepend(renderer.domElement);zoomSize();
  if(mobile){
   edgeBudget=createEdgeBudget(renderer.getContext?.());
   if(edgeBudget)mobileEdges=createMobileEdges(T,renderer);
   if(!mobileEdges)edgeBudget=null;
  }
- sceneWorld=buildWorld(T,scene,renderer);
- void installScans(T,scene,sceneWorld).catch(()=>{});
+ sceneWorld=buildWorld(T,scene,renderer,startup.manager);
  fx=createEffects(T,scene,sceneWorld,{quiet,mobile,light:fxLight});
  cast=createCast(T,scene);mission=createMission(sceneWorld.open);mission.restart(false);setpiece=createSetpiece(T,scene,sceneWorld);cinema=installCinema(T,scene,renderer,sceneWorld);water=installWater(T,scene,renderer,sceneWorld);
  prop=makeViewProp(T,viewScene);cinema.bindForeground?.(prop,camera);
  graphics.start(renderer,cinema);
- ready=true;text('state','LOCAL MISSION / NO DOWNLOAD AFTER LOAD');
- requestAnimationFrame(update);
-}catch(err){text('state','This preview needs a browser with WebGL 2 enabled.');$('start').disabled=true;console.error(err)}
+ startup.prepared({
+  render(ts){
+   last=ts;
+   graphics.beginFrame();
+   draw(0);
+   if(renderer.getContext?.()?.isContextLost?.())throw Error('Graphics context lost');
+  },
+  playable(){
+   renderer.domElement.hidden=false;
+   ready=true;
+   requestAnimationFrame(update);
+  },
+  detail:()=>installScans(T,scene,sceneWorld).catch(()=>{})
+ });
+}catch(err){
+ startup.fail(renderer?'Scene unavailable. Reload to retry.':'This preview needs a browser with WebGL 2 enabled.');
+ console.error(err);
+}
