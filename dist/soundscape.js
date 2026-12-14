@@ -70,6 +70,20 @@ function surface({x,z}){
   if(rut>1.68||Math.cos(z*.83+x*1.6)+Math.sin(z*.29)>.85)return 'frost';
   return 'rock';
 }
+// Mix snapshots for the authored locations. The same local sample bank and
+// three voices stay resident; rooms change width, timbre and landmarks.
+const sectorMix={
+  relay:{damp:.02,motor:.00,rate:.68,cut:850,floor:'frost',air:1.26,accent:'strain'},
+  pumps:{damp:.74,motor:.089,rate:.68,cut:1200,floor:'slush',air:.59,accent:'hiss'},
+  kilns:{damp:.38,motor:.095,rate:.56,cut:1720,floor:'rock',air:.69,accent:'strain'},
+  glass:{damp:.81,motor:.007,rate:1.19,cut:4300,floor:'floor',air:.66,accent:'clatter'},
+  freight:{damp:.17,motor:.025,rate:.77,cut:2150,floor:'floor',air:1.00,accent:'clatter'},
+  turbine:{damp:.01,motor:.12,rate:.82,cut:1660,floor:'rock',air:1.19,accent:'strain'},
+  reservoir:{damp:.066,motor:.006,rate:.49,cut:390,floor:'frost',air:1.36,accent:'hiss'},
+  archive:{damp:.91,motor:.016,rate:.97,cut:1900,floor:'floor',air:.40,accent:'clatter'},
+  lift:{damp:.93,motor:.108,rate:.43,cut:720,floor:'floor',air:.46,accent:'strain'},
+  beacon:{damp:.027,motor:.013,rate:1.05,cut:1300,floor:'slush',air:1.51,accent:'hiss'}
+};
 function createGraph(ctx){
   const buffer=new Map();
   function audio(key){
@@ -175,14 +189,14 @@ function createGraph(ctx){
     for(const L of loops){silence(L.vol);L.src.stop(now()+.026)}
     loops.length=0;
   }
-  function beds(t,indoors,generator,pitch,bearing,opening,cutoff){
+  function beds(t,indoors,generator,pitch,bearing,opening,cutoff,wind=1){
     if(!loops.length)return;
     const [l,r,m]=loops;
     // Roll off the top octave first. Outside the wind is wide; under the
     // roof its remaining presence comes from the open side of the bay.
     const front=.5+.27*Math.sin(t*.71+.56*Math.sin(t*.33))+.23*Math.cos(t*1.18);
     const sweep=.13*Math.sin(t*.91)+.061*Math.cos(t*1.89);
-    const wet=(1-.75*indoors)*(.78+.36*front);
+    const wet=(1-.75*indoors)*(.78+.36*front)*wind;
     const tone=(.82+.31*front)*Math.pow(.117,indoors);
     gainTo(l.vol.gain,.072*wet*(1+sweep),.135);
     gainTo(r.vol.gain,.068*wet*(1-sweep),.16);
@@ -203,7 +217,8 @@ function createGraph(ctx){
   return {clip,start,stop,beds,audible};
 }
 
-export function createSoundscape({muted=false,contextFactory=null}={}){
+export function createSoundscape({muted=false,contextFactory=null,sector=null}={}){
+  const mix=Object.hasOwn(sectorMix,sector)?sectorMix[sector]:null;
   let ctx,graph,playing=false,disposed=false,hidden=false;
   let prev=null,actors=new Map(),nextStep=.36,foot=-1,lastSpeed=0,sinceTick=0;
   let nextAir=3.3,effort=0,breath=0,elapsed=0,listener={x:0,z:6,heading:0};
@@ -308,7 +323,7 @@ export function createSoundscape({muted=false,contextFactory=null}={}){
       nextStep-=d;
       if(nextStep<=0){
         nextStep+=1.185;foot*=-1;
-        const ground=surface(p);
+        const ground=mix?.floor||surface(p);
         const material=ground==='slush'?.88:ground==='floor'?.89:1;
         const level=(.104+clamp(speed/5)*.127)*material*(.934+.104*Math.random());
         graph.clip(choose(ground,4),level,foot*.135,.919+.06*clamp(speed/5)+Math.random()*.078,2);
@@ -415,26 +430,42 @@ export function createSoundscape({muted=false,contextFactory=null}={}){
     if(audible()){
       elapsed+=dt;sinceTick-=dt;
       if(!prev||sinceTick<=0){
-        const bay=smooth(1.48,3.72,p.x)*(1-smooth(2.82,3.37,Math.abs(p.z+40)));
-        const cage=clamp((-p.z-68.8)*.54)*clamp(2.8-Math.abs(p.x));
-        const machine=distance(lift)<distance(heater)?lift:heater;
-        const power=s.phase>=2?1:s.stage==='charge'?clamp(s.progress||0):0;
-        const near=clamp(1-distance(machine)/13);
-        const furnace=machine===heater;
-        const blocked=furnace?blockedByEnd(p):0;
-        const direct=pan(machine.x,machine.z);
-        const level=furnace?(.113+.079*power)*(1-.69*blocked):.062+.079*power;
-        const cutoff=furnace?340+(1-blocked)*near*near*(4380+940*power):3500;
-        const opening=bay*.58*pan(1.58,-40);
-        graph.beds(elapsed,Math.max(bay,cage*.84),level*near**1.48,
-          .79+.25*power,direct*.74*(1-.6*blocked),opening,cutoff);
+        if(mix){
+          const at=s.station||{x:0,z:-8};
+          const distanceBlend=1/(1+.027*distance(at));
+          const pulse=.86+.14*Math.sin(elapsed*.73);
+          graph.beds(elapsed,mix.damp,mix.motor*(.26+.74*distanceBlend)*pulse,
+            mix.rate+.042*Math.sin(elapsed*.45),pan(at.x,at.z)*.77,.06*Math.cos(elapsed*.21),mix.cut,mix.air);
+        }else{
+          const bay=smooth(1.48,3.72,p.x)*(1-smooth(2.82,3.37,Math.abs(p.z+40)));
+          const cage=clamp((-p.z-68.8)*.54)*clamp(2.8-Math.abs(p.x));
+          const machine=distance(lift)<distance(heater)?lift:heater;
+          const power=s.phase>=2?1:s.stage==='charge'?clamp(s.progress||0):0;
+          const near=clamp(1-distance(machine)/13);
+          const furnace=machine===heater;
+          const blocked=furnace?blockedByEnd(p):0;
+          const direct=pan(machine.x,machine.z);
+          const level=furnace?(.113+.079*power)*(1-.69*blocked):.062+.079*power;
+          const cutoff=furnace?340+(1-blocked)*near*near*(4380+940*power):3500;
+          const opening=bay*.58*pan(1.58,-40);
+          graph.beds(elapsed,Math.max(bay,cage*.84),level*near**1.48,
+            .79+.25*power,direct*.74*(1-.6*blocked),opening,cutoff);
+        }
         sinceTick=.082;
       }
-      foley(dt,p,s);castSounds(s,cast);setpieces(s);
+      foley(dt,p,s);
+      if(mix){
+        if(prev&&s.cleared>prev.cleared)spatial('online',prev.station||p,.37,1.02,4);
+        if(elapsed>=nextAir){
+          const side=nextAir%2<1?1:-1;
+          spatial(mix.accent,{x:p.x+4.6*side,z:p.z-4},.06+mix.motor*.18,mix.rate+.22,1);
+          nextAir=elapsed+7.4+3.4*Math.random();
+        }
+      }else{castSounds(s,cast);setpieces(s)}
     }else actors.clear();
     if(!prev)prev={};
     prev.x=p.x;prev.z=p.z;prev.heading=p.heading||0;
-    prev.phase=s.phase;prev.stage=s.stage;prev.progress=s.progress;
+    prev.cleared=s.cleared;prev.station=s.station;prev.phase=s.phase;prev.stage=s.stage;prev.progress=s.progress;
     prev.open=s.total>0&&s.cleared>=s.total&&(s.stage==='gate'||s.stage==='done');
   }
   return {start,stop,cue,update,setMuted,get muted(){return muted},dispose};

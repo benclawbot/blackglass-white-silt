@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSoundscape} from '../dist/soundscape.js';
 
-function room(minimal=false){
+function room(minimal=false,sector=null){
   const emitters=new Set(),filters=[],buffers=[];
   const node=()=>({outputs:[],connect(n){this.outputs.push(n);return n},disconnect(){this.outputs=[]}});
   const param=()=>({value:0,cancelScheduledValues(){},setTargetAtTime(target,time,decay){
@@ -27,7 +27,7 @@ function room(minimal=false){
         stop(){emitters.delete(this);this.onended?.()}};
     }
   };
-  const sound=createSoundscape({contextFactory:()=>ctx});
+  const sound=createSoundscape({contextFactory:()=>ctx,sector});
   const state={phase:1,stage:'approach',progress:0,hp:100,maxHp:100};
   const sample=(x,z,heading=0)=>{
     ctx.currentTime+=.1;
@@ -97,4 +97,21 @@ test('muting and pausing retire all loops; no new buffers or resonators on resum
     }
     sound.dispose();assert.equal(emitters.size,0);
   }
+});
+
+
+test('ten sector mixes diverge at the same location using at most three continuous emitters',()=>{
+  const profiles=['relay','pumps','kilns','glass','freight','turbine','reservoir','archive','lift','beacon'];
+  const mixes=profiles.map(key=>{
+    const {sample,sound,emitters,state}=room(false,key);
+    state.station={x:3,z:-10};
+    const out=sample(0,6);
+    assert.equal([...emitters].filter(x=>x.loop).length,3);
+    sound.dispose();
+    return out;
+  });
+  const distinct=new Set(mixes.map(([wind,,motor])=>[wind.gain,wind.hz,motor.gain,motor.hz,motor.rate].join()));
+  assert.equal(distinct.size,profiles.length);
+  assert(mixes[1][0].gain < mixes[6][0].gain*.5);
+  assert(mixes[8][2].gain > mixes[0][2].gain);
 });

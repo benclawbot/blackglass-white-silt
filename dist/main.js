@@ -15,6 +15,7 @@ import { visibleContact } from './visible_contact.js';
 import { createSoundscape } from './soundscape.js';
 import { createGraphicsControls } from './quality-policy.js';
 import { createRenderBudget } from './render-budget.js';
+import { installMobileVisibility } from './mobile-visibility.js';
 import { createMobileEdges, createEdgeBudget } from './mobile-edges.js';
 import { createSceneLoad } from './scene-load.js';
 const $=id=>document.getElementById(id);
@@ -60,7 +61,7 @@ $('continueGame').addEventListener('click',event=>{
 if(chapter){
  $('synopsis').textContent=chapter.brief;
  $('chapterBadge').hidden=false;
- $('chapterBadge').textContent='RECOVERY · '+String(chapterIndex+1).padStart(2,'0')+' / 10 · '+chapter.title;
+ $('chapterBadge').textContent=(chapter.modeTitle||'Recovery')+' · '+String(chapterIndex+1).padStart(2,'0')+' / 10 · '+chapter.title;
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const canvasHost=$('world'), hud=$('hud'), cover=$('cover'), end=$('end');
@@ -81,11 +82,13 @@ function text(id,s){const node=$(id);if(node.textContent!==s)node.textContent=s}
 
 let prop;
 const fxLight=new T.PointLight(0xffad6c,0,7);scene.add(fxLight);
-const soundscape = createSoundscape();
+const soundscape = createSoundscape({sector:chapter?.theme});
 const renderBudget = createRenderBudget();
 let mobileEdges=null, edgeBudget=null;
+let staticSlate=null, slateExposure;
 const graphics = createGraphicsControls({get:$,host:window,doc:document,mobile,budget:renderBudget,resize:zoomSize});
 function zoomSize(){
+ staticSlate=null;
  if(!renderer)return;
  edgeBudget?.reset();
  const w=innerWidth,h=innerHeight;
@@ -178,7 +181,7 @@ function slate(next){
  cover.hidden=true;end.hidden=false;
  const c=mission.state;
  text('endTitle',next==='pause'?'PAUSED':next==='win'?(chapter?'SECTOR CLEAR':'LIFT AWAY'):'SIGNAL LOST');
- text('endSummary',next==='pause'?(chapter?chapter.title:'Original Field Record'):next==='win'?(chapter?(chapter.ending||(chapterIndex===CAMPAIGN_LEVELS.length-1?'The final beacon is lit. The quarry crew is clear.':'All stations complete. The route is open to the next sector.')):'The last crew is clear of the basin.'):'Retry from the last completed section.');
+ text('endSummary',next==='pause'?(chapter?chapter.title:'Original Field Record'):next==='win'?(chapter?(c.ending||chapter.ending||(chapterIndex===CAMPAIGN_LEVELS.length-1?'The final beacon is lit. The quarry crew is clear.':'All stations complete. The route is open to the next sector.')):'The last crew is clear of the basin.'):'Retry from the last completed section.');
  text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':'RETRY CHECKPOINT');
  $('reset').hidden=next==='win';
  $('campaignNext').hidden=!(chapter&&next==='win'&&chapterIndex+1<CAMPAIGN_LEVELS.length);
@@ -248,12 +251,13 @@ function activate(){
  if(!energy)reloading=.80;
  return true;
 }
-function bearing(target){
+function bearing(target,distance,alignment){
+ if(Number.isFinite(alignment))return Math.abs(alignment)<.22?'ALIGNED':(alignment>0?'← ':'→ ')+Math.round(Math.abs(alignment)*180/Math.PI)+'°';
  if(!target)return '';
  const dx=target.x-player.x,dz=target.z-player.z;
  const d=Math.atan2(-dx,-dz)-player.heading;
  const a=Math.atan2(Math.sin(d),Math.cos(d));const n=Math.hypot(dx,dz);
- return (Math.abs(a)<.45?'↑':Math.abs(a)>2.7?'↓':a<0?'→':'←')+' '+Math.ceil(n)+' m';
+ return (Math.abs(a)<.45?'↑':Math.abs(a)>2.7?'↓':a<0?'→':'←')+' '+Math.ceil(Number.isFinite(distance)?distance:n)+' m';
 }
 function draw(dt,edges=false){
  sceneWorld.update?.(dt,time,mission.state);
@@ -279,7 +283,13 @@ function draw(dt,edges=false){
 }
 function update(ts){
  requestAnimationFrame(update);
- const elapsed=ts-(last||ts),dt=Math.min(.045,elapsed/1000);last=ts;time+=dt;
+ const elapsed=ts-(last||ts),dt=Math.min(.045,elapsed/1000);last=ts;
+ // Leave the last fully composed view behind a paused or completed run.
+ if(mobile&&ready&&(mode==='pause'||mode==='fail'||mode==='win')){
+  if(staticSlate===mode&&slateExposure===renderer.toneMappingExposure)return;
+  staticSlate=mode;slateExposure=renderer.toneMappingExposure;
+ }else staticSlate=null;
+ time+=dt;
  if(mode==='play'){
   if(!document.hidden && renderBudget.sample(elapsed)){zoomSize();graphics.pressure();}
   walk(dt);
@@ -302,7 +312,7 @@ function update(ts){
   soundscape.update(dt,player,s,cast);
   if(frame++%3===0){
    const impact=harm>.22?((impactFrom?bearing(impactFrom).split(' ')[0]+' ':'')+'IMPACT'):'';
-   updateReadout(s,bearing(s.target),impact,energy,reloading>0);
+   updateReadout(s,bearing(s.target,s.routeDistance,s.alignment),impact,energy,reloading>0);
    $('use').hidden=!s.prompt;
    if(s.prompt)text('use',s.prompt+(mobile?'':' · E')+(s.progress>0&&s.progress<1?' '+Math.round(s.progress*100)+'%':''));
    $('reticle').classList.toggle('hit',hitFlash>0);
@@ -357,7 +367,7 @@ function released(e){
 }
 window.addEventListener('pointerup',released);window.addEventListener('pointercancel',released);window.addEventListener('lostpointercapture',released);
 window.addEventListener('blur',clearInput);window.addEventListener('resize',zoomSize);
-document.addEventListener('visibilitychange',()=>{renderBudget.reset();edgeBudget?.reset()});
+document.addEventListener('visibilitychange',()=>{staticSlate=null;renderBudget.reset();edgeBudget?.reset()});
 $('start').addEventListener('click',event=>{
  const selected=$('chapterSelect').value;
  if(selected!==(chapter?.id||''))return openChapter(selected);
@@ -401,6 +411,7 @@ try{
  cinema=chapter?{update(){}}:installCinema(T,scene,renderer,sceneWorld);
  water=chapter?{update(){}}:installWater(T,scene,renderer,sceneWorld);
  prop=makeViewProp(T,viewScene);cinema.bindForeground?.(prop,camera);
+ if(mobile&&renderer.isWebGLRenderer)installMobileVisibility(T,scene,camera);
  graphics.start(renderer,cinema);
  startup.prepared({
   render(ts){

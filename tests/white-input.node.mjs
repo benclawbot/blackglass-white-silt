@@ -407,25 +407,69 @@ test('ten sector missions can be completed by two distinct touch routes',()=>{
       for(let limit=0;limit<55 && app.get().mode!=='win' && Math.hypot(p.x-goal.x,p.z-goal.z)>.28;limit++)app.step();
       app.up(12);assert.ok(app.get().mode==='win'||Math.hypot(p.x-goal.x,p.z-goal.z)<.42,plan.id+': route cell '+r+','+c);
     };
-    const through=(wanted,alternating)=>{
-      let path=route(wanted);
+    const through=(symbol)=>{
+      const wanted=grid.locate(symbol);
+      // Avoid accidentally collecting the second crate or walking through
+      // the finale exit en route to the optional beacon.
+      const allowed=(r,c)=>grid.rows[r][c]===symbol||!'123X'.includes(grid.rows[r][c]);
+      let path=route(wanted,allowed);
       assert(path,plan.id+' must have a path');
-      if(detour&&alternating){
+      if(detour){
         const midpoint=path[Math.floor(path.length/2)];
-        const alternative=midpoint&&route(wanted,(r,c)=>r!==midpoint[0]||c!==midpoint[1]);
+        const alternative=midpoint&&route(wanted,(r,c)=>allowed(r,c)&&(r!==midpoint[0]||c!==midpoint[1]));
         if(alternative){path=alternative;alternateSegments++;}
       }
       path.forEach(walkTo);
       app.step(4);
     };
-    for(const [i,m] of plan.objectives.entries()){
-      through(grid.locate(m.symbol??String(i+1)),i%2===0);
-      assert.equal(app.$('use').hidden,false,plan.id+' interaction');
-      app.down('use',28,195,600);
-      app.wait(1.06);app.up(28);
-      assert.equal(app.get().mission.state.cleared,i+1,plan.id+' completed objective');
+    const state=app.get().mission.state;
+    const press=(seconds=1)=>{
+      assert.equal(app.$('use').hidden,false,plan.id+' interaction '+state.stationId);
+      app.down('use',28,195,600);app.wait(seconds);app.up(28);app.step(4);
+    };
+    const turn=()=>{
+      if(state.action!=='align')return;
+      assert.notEqual(state.alignment,null);
+      const dx=-state.alignment/(.0029*1.11);
+      const n=Math.ceil(Math.abs(dx)/110);
+      for(let i=0;i<n;i++){
+        app.down('world',2,195,345);
+        app.drag(2,195+dx/n,345);app.up(2);
+      }
+      app.wait(1.25);
+    };
+    function work(symbol,seconds=1){through(symbol);press(seconds);}
+    switch(plan.id){
+      case 'relay':
+        work(detour?'2':'1');work(detour?'1':'2');work('3');break;
+      case 'pumps':
+        work('1');through('2');through('3');break;
+      case 'kilns':
+        work('1',1.9);work('2',1.65);through('3');break;
+      case 'glass':
+        through('1');turn();through('2');turn();work('3');break;
+      case 'freight':
+        through(detour?'2':'1');work('3');through(detour?'1':'2');work('3');break;
+      case 'turbine':
+        for(const k of ['1','2','3']){
+          through(k);
+          if(detour){press(4.15);continue;}
+          for(let i=0;i<100&&!state.windowOpen;i++)app.step();
+          assert.ok(state.windowOpen);press(.08);
+        }
+        break;
+      case 'reservoir':
+        through(detour?'3':'1');app.wait(2.75);through('2');app.wait(2.75);break;
+      case 'archive':
+        work('1');work(state.caption.includes('Gate: 07, 09')?'2':'3');break;
+      case 'lift':
+        work('1');if(detour)work('2');through('3');if(!detour)app.wait(41);break;
+      case 'beacon':
+        work('1');work('2');if(detour)work('3');break;
+      default:assert.fail('Missing touch scenario: '+plan.id);
     }
-    through(grid.locate('X'),true);
+    assert.equal(state.stationId,'X',plan.id+' objective before exit: '+state.objective);
+    through('X');
     assert.equal(app.get().mode,'win',plan.id+' ending');
     if(detour)assert.ok(alternateSegments>=2,plan.id+': at least two traversed alternate segments');
     app.click('retry');
@@ -465,4 +509,18 @@ test('menu: paused sector picker changes levels directly including the original'
  start();click('menu');$('pauseSelect').value='beacon';click('pauseLoad');
  assert.equal(next.searchParams.get('chapter'),'beacon');
  $('pauseSelect').value='';click('pauseLoad');assert.equal(next.searchParams.has('chapter'),false);
+});
+
+test('paused phone retains a frame until resize, settings change or resume',()=>{
+ const a=run({touch:true,chapter:'relay'});a.start();
+ const r=a.get().renderer;
+ a.click('menu');a.step();
+ const held=r.renders;
+ a.wait(3);assert.equal(r.renders,held);
+ a.rotate(844,390);a.step(2);assert.equal(r.renders,held+1);
+ a.$('exposure').value='1.1';a.$('exposure').emit('input');a.step(2);
+ assert.equal(r.renders,held+2);
+ a.document.emit('visibilitychange');a.step(2);assert.equal(r.renders,held+3);
+ a.click('retry');a.step(2);
+ assert.equal(a.get().mode,'play');assert.equal(r.renders,held+7);
 });

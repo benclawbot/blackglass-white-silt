@@ -203,3 +203,44 @@ joystick. The pause screen offers the level selector in both the Original
 Field Record and all recovery sectors. **Main Menu** keeps the current run
 available under **Resume** until a different level is loaded or the player
 restarts. On desktop, press Escape or P; releasing pointer lock pauses too.
+## Checkpoint V20 — Different places and missions
+
+The ten branching layouts now have ten purpose-built settings: radio forest,
+flooded utility tunnel, furnace yard, greenhouse, container port, wind farm,
+aurora ice field, records archive, mine lift and dawn beacon station. Their
+geometry, skyline, materials, practical lighting and ambience change with the
+setting. They still use the bundled terrain resources and local sound bank.
+
+Each sector also changes what the player does. Examples include racing between
+flood markers, holding and releasing heat controls within a band, lining up a
+reflection with the camera, shuttling cargo, and finding a missing badge from
+the shift register. Timed tasks have recovery or assist paths, and the final
+level offers two endings. These are recovery missions, not new combat stages.
+
+On mobile, the renderer skips terrain strips and individual immutable scenery
+instances only when their padded bounds are outside the camera view. Reflections
+and shadow passes retain complete geometry. Resolution policy, materials and
+scene detail are unchanged by the optimization. Paused and result screens
+keep one drawn frame until the view needs refreshing, rather than redrawing
+continuously. In 80 phone-sized software comparisons across the ten sectors,
+optimized frames matched pixel for pixel while submitting 65% fewer triangles
+on average. This does not establish frame rate on a physical phone.
+
+### The lower shift: ten mission rules
+
+On a phone, move with the left stick, drag to look and use the contextual control in a lit ring. On desktop use WASD, mouse look and **E**. The arrow suggests a route; choosing a different available ring is allowed where noted.
+
+| Sector | What you actually do |
+| --- | --- |
+| Dead Air | Choose either aerial first. Power both before linking Dispatch. |
+| Flood Mark | Prime the inlet and run through two gates. Timeout? Recharge at the previous gate for ten more seconds per retry, retaining earlier progress. |
+| Kiln Row | Release the heat control between 50 and 85%. After two misses on a furnace, simply hold for automatic release. Reach the shelter. |
+| Glass Works | Stand inside each mirror ring; drag to align with the signal and keep it in range for just over a second. Call the medics. |
+| Last Freight | Carry one crate at a time. Walk through either supply ring, unload at the car, and return for the second crate. |
+| Spin Down | Tap on NOW to catch each rotor pulse. Holding for four seconds also works. |
+| Black Ice | Stop moving for 2½ seconds in any two survey rings. Moving too far restarts the current reading. |
+| Missing Names | Compare badge numbers and file the report at the correct desk. The missing worker can change between runs; an incorrect report can be corrected. |
+| Cage Nine | Summon the lift. Wait for the 40-second countdown at the upper gate or visit the western fast winch to bring it up early. |
+| First Light | Any two beacons open the central hub. Light all three before entering the hub for the dawn ending. |
+
+The exit is the final destination in each sector. The timer advances only during game simulation, not while paused.

@@ -5,7 +5,8 @@ export const CAMPAIGN_LEVELS = [
   {
     id: 'relay',
     title: 'Dead Air',
-    brief: 'The lower shift is missing. Bring the quarry radio back online.',
+    modeTitle: "Free order",
+    brief: "Bring both aerials online in either order. Patch the signal through at Dispatch.",
     theme: 'relay',
     ending: 'They can hear us. The pump hall is flooding.',
     rows: [
@@ -30,15 +31,16 @@ export const CAMPAIGN_LEVELS = [
       '#################',
     ],
     objectives: [
-      {symbol: '1', label: 'West mast', verb: 'Power', done: 'West mast is up. I hear a carrier.'},
-      {symbol: '2', label: 'Dish array', verb: 'Align', done: 'There. A voice under the static.'},
-      {symbol: '3', label: 'Dispatch', verb: 'Link', done: 'Dispatch has them. Lower shift, still below.'},
+      {symbol: '1', label: "West mast", verb: "Power", done: "West mast is carrying a faint voice."},
+      {symbol: '2', label: "Dish array", verb: "Align", done: "The dish has a bearing on the lower shift."},
+      {symbol: '3', label: "Dispatch", verb: "Link", done: "Dispatch has them. Lower shift, still below."},
     ],
   },
   {
     id: 'pumps',
     title: 'Flood Mark',
-    brief: 'The pumps fell silent. Drain the lower hall before the water rises.',
+    modeTitle: "Flood race",
+    brief: "Prime the inlet. Run through both flood rings before each section fills.",
     theme: 'pumps',
     ending: 'The hall is dry. The shelter has no heat.',
     rows: [
@@ -65,15 +67,16 @@ export const CAMPAIGN_LEVELS = [
       '####################',
     ],
     objectives: [
-      {symbol: '1', label: 'Inlet gate', verb: 'Open', done: 'The inlet is clear of ice.'},
-      {symbol: '2', label: 'Main pump', verb: 'Prime', done: 'Pressure is rising. Keep it steady.'},
-      {symbol: '3', label: 'Lower hall', verb: 'Drain', done: 'Water is below the floor grates.'},
+      {symbol: '1', label: "Inlet gate", verb: "Prime", done: "The gate is opening. Get to the pump!"},
+      {symbol: '2', label: "Main pump", verb: "Cross", done: "The pump caught. Run to the lower hall!"},
+      {symbol: '3', label: "Lower hall", verb: "Cross", done: "The water is below the grates. Get out."},
     ],
   },
   {
     id: 'kilns',
     title: 'Kiln Row',
-    brief: 'The heaters are frozen. Restore the heat loop to the crew shelter.',
+    modeTitle: "Heat control",
+    brief: "Hold to heat each furnace. Release between 50 and 85%. Then reach the shelter.",
     theme: 'kilns',
     ending: 'The crew can wait out the storm. A roof light is blinking.',
     rows: [
@@ -99,15 +102,16 @@ export const CAMPAIGN_LEVELS = [
       '######################',
     ],
     objectives: [
-      {symbol: '1', label: 'East kiln', verb: 'Vent', done: 'Steam is clearing the east yard.'},
-      {symbol: '2', label: 'Heat loop', verb: 'Thaw', done: 'The pipes are starting to tick.'},
-      {symbol: '3', label: 'Shelter', verb: 'Warm', done: 'Heat is through to the shelter.'},
+      {symbol: '1', label: "East kiln", verb: "Heat", done: "East furnace is burning clean."},
+      {symbol: '2', label: "West kiln", verb: "Heat", done: "Both furnaces are hot. Check the shelter."},
+      {symbol: '3', label: "Shelter", verb: "Enter", done: "Warm air is coming through the vents."},
     ],
   },
   {
     id: 'glass',
     title: 'Glass Works',
-    brief: 'A light on the roof keeps blinking. Find the crew’s emergency signal.',
+    modeTitle: "Signal alignment",
+    brief: "Stand in both mirror rings and drag to line up their reflections. Then call the medics.",
     theme: 'glass',
     ending: 'The road is buried. Send supplies by freight.',
     rows: [
@@ -135,15 +139,16 @@ export const CAMPAIGN_LEVELS = [
       '###################',
     ],
     objectives: [
-      {symbol: '1', label: 'West gallery', verb: 'Light', done: 'The gallery lights are back.'},
-      {symbol: '2', label: 'Roof signal', verb: 'Read', done: 'Three short flashes. Someone needs help.'},
-      {symbol: '3', label: 'Medics', verb: 'Call', done: 'Medics are standing by.'},
+      {symbol: '1', label: "West mirror", verb: "Align", done: "A faint glint on the other side of the glass."},
+      {symbol: '2', label: "Roof mirror", verb: "Align", done: "Three flashes from the roof. Someone needs help."},
+      {symbol: '3', label: "Medics", verb: "Call", done: "An ambulance is waiting beyond the gate."},
     ],
   },
   {
     id: 'freight',
     title: 'Last Freight',
-    brief: 'The stranded crew needs supplies. Release the last freight car.',
+    modeTitle: "Cargo shuttle",
+    brief: "Take one crate at a time to the freight car. Collect the kits and blankets in either order.",
     theme: 'freight',
     ending: 'Supplies made it through. Now the infirmary is dark.',
     rows: [
@@ -169,15 +174,16 @@ export const CAMPAIGN_LEVELS = [
       '#######################',
     ],
     objectives: [
-      {symbol: '1', label: 'Depot', verb: 'Unlock', done: 'The depot shutters are lifting.'},
-      {symbol: '2', label: 'Medical kits', verb: 'Load', done: 'Trauma kits and blankets on board.'},
-      {symbol: '3', label: 'Freight car', verb: 'Release', done: 'Freight car rolling. Stand clear.'},
+      {symbol: '1', label: "Blankets", verb: "Collect", done: "Blankets aboard. One crate down."},
+      {symbol: '2', label: "Medical kits", verb: "Collect", done: "Medical kits stowed safely."},
+      {symbol: '3', label: "Freight car", verb: "Unload", done: "Both crates aboard. Freight car rolling."},
     ],
   },
   {
     id: 'turbine',
     title: 'Spin Down',
-    brief: 'A stalled turbine cut power to the infirmary. Restart the auxiliary line.',
+    modeTitle: "Pulse timing",
+    brief: "Catch a rotor pulse at each tower. Tap on NOW, or keep holding for assisted timing.",
     theme: 'turbine',
     ending: 'Power is stable. Meltwater is rising at the lift.',
     rows: [
@@ -205,15 +211,16 @@ export const CAMPAIGN_LEVELS = [
       '#####################',
     ],
     objectives: [
-      {symbol: '1', label: 'Governor', verb: 'Reset', done: 'Governor reset. The shaft is free.'},
-      {symbol: '2', label: 'Dynamo', verb: 'Engage', done: 'Hear that hum? We have current.'},
-      {symbol: '3', label: 'Infirmary', verb: 'Power', done: 'The infirmary is lit again.'},
+      {symbol: '1', label: "West rotor", verb: "Sync", done: "Tower one has the rhythm."},
+      {symbol: '2', label: "East rotor", verb: "Sync", done: "Both rotors are in step."},
+      {symbol: '3', label: "Infirmary", verb: "Connect", done: "Light is spilling from the infirmary windows."},
     ],
   },
   {
     id: 'reservoir',
     title: 'Black Ice',
-    brief: 'The thaw is moving downhill. Divert the spillway away from the lift.',
+    modeTitle: "Ice survey",
+    brief: "Take readings at any two ice rings. Let go of the stick and stand still as each settles.",
     theme: 'reservoir',
     ending: 'The lift is safe. Dispatch has a headcount problem.',
     rows: [
@@ -243,15 +250,16 @@ export const CAMPAIGN_LEVELS = [
       '######################',
     ],
     objectives: [
-      {symbol: '1', label: 'Ice gauge', verb: 'Read', done: 'The ice is giving way.'},
-      {symbol: '2', label: 'Spillway', verb: 'Open', done: 'Water is moving into the old basin.'},
-      {symbol: '3', label: 'Lift inlet', verb: 'Close', done: 'The lift pit is dry.'},
+      {symbol: '1', label: "Ice shelf", verb: "Survey", done: "First echo from the shelf."},
+      {symbol: '2', label: "Spillway", verb: "Survey", done: "A deep echo below the spillway."},
+      {symbol: '3', label: "Lake rim", verb: "Survey", done: "The rim reading is in."},
     ],
   },
   {
     id: 'archive',
     title: 'Missing Names',
-    brief: 'Dispatch counted one person short. Reconcile the shift records.',
+    modeTitle: "Missing badge",
+    brief: "Read the shift list. Compare it with the gate log and find the missing worker’s desk.",
     theme: 'archive',
     ending: 'One worker is still down at Cage Nine.',
     rows: [
@@ -280,15 +288,16 @@ export const CAMPAIGN_LEVELS = [
       '####################',
     ],
     objectives: [
-      {symbol: '1', label: 'Shift log', verb: 'Find', done: 'Twelve names on the shift log.'},
-      {symbol: '2', label: 'Gate ledger', verb: 'Read', done: 'Only eleven at the gate.'},
-      {symbol: '3', label: 'Missing name', verb: 'Send', done: 'Dispatch found her last check-in.'},
+      {symbol: '1', label: "Shift log", verb: "Read", done: "One name is missing from the gate log."},
+      {symbol: '2', label: "Vale · 04", verb: "Report", done: "Vale was still on shift. We have a location."},
+      {symbol: '3', label: "Lin · 09", verb: "Report", done: "Lin was still on shift. We have a location."},
     ],
   },
   {
     id: 'lift',
     title: 'Cage Nine',
-    brief: 'The missing worker is below the loading deck. Bring the second cage up.',
+    modeTitle: "Lift rescue",
+    brief: "Call Cage Nine. Wait at the upper gate or take the long way via the fast winch.",
     theme: 'lift',
     ending: 'The crew is together. Guide them home through the whiteout.',
     rows: [
@@ -319,15 +328,16 @@ export const CAMPAIGN_LEVELS = [
       '####################',
     ],
     objectives: [
-      {symbol: '1', label: 'Lower bell', verb: 'Ring', done: 'Two rings back. She is there.'},
-      {symbol: '2', label: 'Winch', verb: 'Start', done: 'The cable is moving. Cage on its way.'},
-      {symbol: '3', label: 'Upper gate', verb: 'Open', done: 'She is out. All twelve accounted for.'},
+      {symbol: '1', label: "Lower bell", verb: "Ring", done: "Two rings back. She’s on her way up."},
+      {symbol: '2', label: "Fast winch", verb: "Boost", done: "The second winch has the load."},
+      {symbol: '3', label: "Upper gate", verb: "Board", done: "All twelve are aboard. Take the passage out."},
     ],
   },
   {
     id: 'beacon',
     title: 'First Light',
-    brief: 'The crew is together. Light the rim beacons and guide everyone home.',
+    modeTitle: "Choose the ending",
+    brief: "Light any two beacons to open the hub. Light all three to guide the whole crew through at dawn.",
     theme: 'beacon',
     ending: 'Twelve out of twelve. Lower shift is home.',
     rows: [
@@ -359,9 +369,9 @@ export const CAMPAIGN_LEVELS = [
       '#######################',
     ],
     objectives: [
-      {symbol: '1', label: 'West beacon', verb: 'Light', done: 'West rim is lit.'},
-      {symbol: '2', label: 'East beacon', verb: 'Light', done: 'East light is cutting through the snow.'},
-      {symbol: '3', label: 'North beacon', verb: 'Link', done: 'All three are linked. Meet at the hub.'},
+      {symbol: '1', label: "West beacon", verb: "Light", done: "A beam cuts through the western fog."},
+      {symbol: '2', label: "East beacon", verb: "Light", done: "The east rim is glowing."},
+      {symbol: '3', label: "North beacon", verb: "Light", done: "A third path opens along the rim."},
     ],
   },
 ];
