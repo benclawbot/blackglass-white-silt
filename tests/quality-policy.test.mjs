@@ -105,3 +105,21 @@ test('graphics settings persist, exposure slider is independent of reallocating 
  assert.equal(reloaded.renderer.toneMappingExposure,1.2*1.05);
  assert.equal(reloaded.renderer.shadowMap.enabled,true);
 });
+
+test('display adds the edge pass marker only when a resolve really rendered',()=>{
+ const store={getItem:()=>null,setItem(){}};
+ const {get,api,renderer}=rig(store);
+ get('statsToggle').emit('click');
+ api.beginFrame();api.endFrame(0);
+ api.setEdges(true);
+ assert.match(get('renderStatus').textContent,/Edge smoothing/);
+ api.beginFrame();
+ renderer.info.render.calls=79;
+ renderer.info.render.triangles=215897;
+ api.endFrame(500);
+ assert.match(get('frameStats').textContent,/79 calls · 215897 tris · GPU mem n\/a · AA$/);
+ api.setEdges(false);
+ assert.doesNotMatch(get('renderStatus').textContent,/Edge smoothing/);
+ api.endFrame(1000);
+ assert.doesNotMatch(get('frameStats').textContent,/· AA$/);
+});

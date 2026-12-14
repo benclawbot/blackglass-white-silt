@@ -45,7 +45,7 @@ export function createGraphicsControls({get, host, doc, mobile, budget, resize})
   const meter=frameMeter();
   const panel=get('visuals'), select=get('quality'), toggle=get('statsToggle');
   const brightness=get('exposure'), output=get('frameStats'), status=get('renderStatus');
-  let renderer, cinema, post, baseExposure, applied, lastPressure;
+  let renderer, cinema, post, baseExposure, applied, lastPressure, edges=false;
 
   function save() {
     try {host.localStorage.setItem(STORAGE_KEY,JSON.stringify(prefs)); sessionOnly=false;}
@@ -56,7 +56,7 @@ export function createGraphicsControls({get, host, doc, mobile, budget, resize})
     if (!renderer || !applied) return;
     const {width,height}=renderer.domElement;
     const shadow=applied.shadowSize ? 'Soft shadows '+applied.shadowSize : 'Baked shadows';
-    const passes=[applied.probe && 'Sky reflections', applied.bloom && 'Bloom'].filter(Boolean);
+    const passes=[applied.probe && 'Sky reflections', applied.bloom && 'Bloom', edges && 'Edge smoothing'].filter(Boolean);
     status.textContent=[prefs.preset==='auto'?'Adaptive':'Fixed', width+'×'+height,shadow,...passes,sessionOnly&&'This session'].filter(Boolean).join(' · ');
   }
   function exposure() {
@@ -113,7 +113,7 @@ export function createGraphicsControls({get, host, doc, mobile, budget, resize})
     const {width,height}=renderer.domElement;
     const triangles=renderer.info?.render?.triangles;
     output.textContent=fps.toFixed(1)+' FPS · '+(1000/fps).toFixed(1)+' ms · '+width+'×'+height+
-      '\n'+(calls??'—')+' calls · '+(triangles??'—')+' tris · GPU mem n/a';
+      '\n'+(calls??'—')+' calls · '+(triangles??'—')+' tris · GPU mem n/a'+(edges?' · AA':'');
   }
   budget.setPreset(prefs.preset);
   select.value=prefs.preset;
@@ -137,8 +137,11 @@ export function createGraphicsControls({get, host, doc, mobile, budget, resize})
     if (!e.repeat) toggleStats();
   });
   doc.addEventListener('visibilitychange',resetMeter);
+  function setEdges(active){
+    if(edges!==active){edges=active;refresh()}
+  }
   function pressure(){
     if(renderer && (budget.pressured?.()===true)!==lastPressure)apply();
   }
-  return {start,refresh,beginFrame,endFrame,resetMeter,pressure};
+  return {start,refresh,beginFrame,endFrame,resetMeter,pressure,setEdges};
 }

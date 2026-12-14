@@ -12,6 +12,7 @@ import { visibleContact } from './visible_contact.js';
 import { createSoundscape } from './soundscape.js';
 import { createGraphicsControls } from './quality-policy.js';
 import { createRenderBudget } from './render-budget.js';
+import { createMobileEdges, createEdgeBudget } from './mobile-edges.js';
 const $=id=>document.getElementById(id);
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const canvasHost=$('world'), hud=$('hud'), cover=$('cover'), end=$('end');
@@ -34,9 +35,11 @@ let prop;
 const fxLight=new T.PointLight(0xffad6c,0,7);scene.add(fxLight);
 const soundscape = createSoundscape();
 const renderBudget = createRenderBudget();
+let mobileEdges=null, edgeBudget=null;
 const graphics = createGraphicsControls({get:$,host:window,doc:document,mobile,budget:renderBudget,resize:zoomSize});
 function zoomSize(){
  if(!renderer)return;
+ edgeBudget?.reset();
  const w=innerWidth,h=innerHeight;
  renderer.setPixelRatio(renderBudget.ratio(devicePixelRatio||1,w,h,mobile));
  renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=w<h?66:60;camera.updateProjectionMatrix();viewCam.aspect=w/h;viewCam.updateProjectionMatrix();
@@ -178,7 +181,7 @@ function bearing(target){
  const a=Math.atan2(Math.sin(d),Math.cos(d));const n=Math.hypot(dx,dz);
  return (Math.abs(a)<.45?'↑':Math.abs(a)>2.7?'↓':a<0?'→':'←')+' '+Math.ceil(n)+' m';
 }
-function draw(dt){
+function draw(dt,edges=false){
  sceneWorld.update?.(dt,time);
  setpiece.update(dt,time,mission.state);
  cinema.update(dt,time,player,mission.state,quiet);
@@ -187,6 +190,7 @@ function draw(dt){
  camera.updateMatrixWorld();camera.getWorldDirection(cameraDirection);
  water.update(camera,time,quiet,mobile);
  renderer.autoClear=true;renderer.render(scene,camera);
+ if(mobileEdges)graphics.setEdges(mobileEdges.resolve(edges));
  if(mode==='play'){
   const slim=camera.aspect<.85;
   // The authored prop follows the screen, but turns a few degrees behind it.
@@ -231,8 +235,9 @@ function update(ts){
   }
   if(s.screen)slate(s.screen);
  }
+ const edges=edgeBudget?.begin(ts,elapsed,ready&&mode==='play'&&!document.hidden&&renderBudget.edgeEligible()&&mobileEdges.fits());
  graphics.beginFrame();
- draw(dt);
+ try{draw(dt,edges)}finally{edgeBudget?.end()}
  if(mode==='play')graphics.endFrame(ts);
 }
 document.addEventListener('keydown',e=>{
@@ -269,7 +274,7 @@ function released(e){
 }
 window.addEventListener('pointerup',released);window.addEventListener('pointercancel',released);window.addEventListener('lostpointercapture',released);
 window.addEventListener('blur',clearInput);window.addEventListener('resize',zoomSize);
-document.addEventListener('visibilitychange',renderBudget.reset);
+document.addEventListener('visibilitychange',()=>{renderBudget.reset();edgeBudget?.reset()});
 $('start').addEventListener('click',event=>begin(false,event));$('menu').addEventListener('click',()=>slate('pause'));
 $('mute').addEventListener('click',()=>{
  soundscape.setMuted(!soundscape.muted);
@@ -283,6 +288,11 @@ try{
  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
  renderer.shadowMap.enabled=!mobile;renderer.shadowMap.type=T.PCFSoftShadowMap;
  canvasHost.prepend(renderer.domElement);zoomSize();
+ if(mobile){
+  edgeBudget=createEdgeBudget(renderer.getContext?.());
+  if(edgeBudget)mobileEdges=createMobileEdges(T,renderer);
+  if(!mobileEdges)edgeBudget=null;
+ }
  sceneWorld=buildWorld(T,scene,renderer);
  void installScans(T,scene,sceneWorld).catch(()=>{});
  fx=createEffects(T,scene,sceneWorld,{quiet,mobile,light:fxLight});

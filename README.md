@@ -2,7 +2,7 @@
 
 [![White Silt: the quarry approach at the opening of the game](docs/white-silt.jpg)](https://blackglass-white-silt.benclawbot.chatgpt.site/)
 
-[Play White Silt · owner-only preview](https://blackglass-white-silt.benclawbot.chatgpt.site/) · [Run locally](#run-locally) · [Credits](#credits)
+[Play White Silt](https://blackglass-white-silt.benclawbot.chatgpt.site/) · [Run locally](#run-locally) · [Credits](#credits)
 
 An original WebGL 2 first-person game prototype. A recovery crew is stranded in
 an abandoned winter quarry. Reconnect the basin relay, restore the shelter
@@ -143,3 +143,12 @@ brief display; mission instructions remain readable. Health and ammo sit
 together away from the first-person model, and the higher-contrast
 crosshair keeps the same center. Existing touch controls and graphics
 settings remain; portrait, landscape and safe-area layouts are tested.
+
+## Checkpoint V16 — optional mobile edge smoothing
+
+On compatible touch browsers, eligible graphics presets soften thin
+high-contrast edges only when both frame cadence and available GPU time
+show sustained headroom. Low, desktop, pause, incompatible and overloaded
+devices keep the original rendering path. The debug overlay shows AA
+only when the pass is active. A single bounded temporary buffer is
+released when the filter switches off. No SSAO, MSAA or gameplay changes.

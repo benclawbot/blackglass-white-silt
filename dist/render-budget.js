@@ -64,5 +64,5 @@ export function createRenderBudget(){
     // able to back off too, without supersampling the hardware ceiling.
     return Math.min(device,pixelCap,Math.min(device,base,pixelCap)*RATIOS[level]);
   }
-  return {sample,reset,ratio,setPreset,pressured:()=>preset==="auto"&&level<=2};
+  return {sample,reset,ratio,setPreset,edgeEligible:()=>preset!=='low'&&(preset!=='auto'||level===RATIOS.length-1),pressured:()=>preset==="auto"&&level<=2};
 }
