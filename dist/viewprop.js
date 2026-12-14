@@ -379,16 +379,21 @@ export function makeViewProp(T, viewScene) {
   grain.generateMipmaps=true;grain.needsUpdate=true;
   const flash=new T.PointLight(0xff9450,0,.95);
   const material=new T.ShaderMaterial({
-    uniforms:{grain:{value:grain},surge:{value:0},charge:{value:1}},
+    uniforms:{grain:{value:grain},surge:{value:0},charge:{value:1},focusShape:{value:0}},
     vertexShader:`
       attribute vec4 tint;
-      uniform float surge,charge;
+      uniform float surge,charge,focusShape;
       attribute vec4 finish;
       varying vec3 P,N,V;
       varying vec4 C;
       varying vec4 F;
       void main(){
         vec3 p=position;
+        // Render-only art compression: center glass is untouched and the
+        // nearest end of the sculpt drops out of the framing progressively.
+        float rear=smoothstep(-75.,228.,p.z)*focusShape;
+        p.x*=1.-.29*rear;
+        p.y-=89.*rear;
         vec4 view=modelViewMatrix*vec4(p,1.);
         P=p;N=normalMatrix*normal;V=-view.xyz;C=tint;F=finish;
         gl_Position=projectionMatrix*view;
@@ -511,5 +516,36 @@ export function makeViewProp(T, viewScene) {
   function setCharge(unit) {
     if(Number.isFinite(unit))material.uniforms.charge.value=max(0,min(1,unit));
   }
-  return {root,flash,alpha,setCharge};
+  // Anchor to the actual glass mesh, not a device-specific screen offset.
+  // Coordinates stay in the separate, origin-centred foreground camera.
+  const glassLocal=taper(V(0,84.8,-90.6)).multiplyScalar(lens.scale.x)
+    .applyQuaternion(lens.quaternion).add(lens.position);
+  const glassEdge=taper(V(23,84.8,-90.6)).multiplyScalar(lens.scale.x)
+    .applyQuaternion(lens.quaternion).add(lens.position);
+  const aperture=2*glassEdge.distanceTo(glassLocal);
+  const straight=new T.Quaternion().setFromAxisAngle(V(1,0,0),.082)
+    .multiply(lens.quaternion.clone().invert());
+  const hip=V(),placed=V(),offset=V();
+  function frameFocus(amount,camera,shellTravel=0){
+    const focus=Number.isFinite(amount)?max(0,min(1,amount)):0;
+    material.uniforms.focusShape.value=focus;
+    if(!focus)return;
+    const narrow=camera.aspect<.85;
+    const halfTangent=Math.tan(camera.fov*PI/360);
+    const screenWidth=narrow?Math.min(.145*camera.aspect,.077):.126;
+    const depth=max(.20,min(.52,aperture*root.scale.x/(2*halfTangent*screenWidth)))+shellTravel*.26;
+    hip.copy(glassLocal).multiplyScalar(root.scale.x).applyQuaternion(root.quaternion).add(root.position);
+    const startDepth=max(.10,-hip.z), currentDepth=startDepth+(depth-startDepth)*focus;
+    // Interpolate the window centre in screen space, then reconstruct its
+    // camera-space point. Depth and rotation can change without bending the path.
+    placed.set(hip.x/startDepth*currentDepth*(1-focus),hip.y/startDepth*currentDepth*(1-focus),-currentDepth);
+    root.quaternion.slerp(straight,focus);
+    offset.copy(glassLocal).multiplyScalar(root.scale.x).applyQuaternion(root.quaternion);
+    root.position.copy(placed).sub(offset);
+  }
+  function projectWindow(camera,out){
+    root.updateMatrixWorld(true);
+    return out.copy(glassLocal).applyMatrix4(root.matrixWorld).project(camera);
+  }
+  return {root,flash,alpha,setCharge,frameFocus,projectWindow};
 }

@@ -273,3 +273,12 @@
    max-width:calc(100% - var(--left) - var(--right) - 160px);transform:none}
 }
 @media(prefers-reduced-motion:reduce){.captureLive i{animation:none}#captureCrack{display:none}}
+
+/* Keep the optical centre fixed. Fade only the outer marks as the sight
+   window settles, leaving a small in-game centre marker through the glass. */
+#reticle{background:none}
+#reticle::before,#reticle::after{content:"";position:absolute;inset:0;pointer-events:none}
+#reticle::before{opacity:calc(1 - var(--focus-blend,0));
+ background:var(--tick) center top/2px 6px no-repeat,var(--tick) center bottom/2px 6px no-repeat,
+ var(--tick) left center/6px 2px no-repeat,var(--tick) right center/6px 2px no-repeat}
+#reticle::after{background:radial-gradient(circle at center,currentColor 1.3px,transparent 1.55px)}

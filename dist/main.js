@@ -390,6 +390,8 @@ function draw(dt,edges=false){
   prop.root.position.set((slim?.106:.255)+p.x,(slim?-.259:-.246)+p.y,-.535+p.z);
   prop.root.scale.setScalar(slim?.765:.88);
   prop.root.rotation.set(-.083+p.rx,.038+p.ry,.018+p.rz);
+  prop.frameFocus?.(p.focus,viewCam,p.z);
+  $('reticle').style.setProperty?.('--focus-blend',String(p.focus));
   prop.alpha.opacity=quiet?0:kicked>.74?(kicked-.74)*1.8:0;
   prop.flash.intensity=quiet?0:kicked*kicked*1.35;
   prop.setCharge?.(energy/8);
@@ -441,7 +443,7 @@ function update(ts){
   lensDamage*=Math.exp(-dt*.18);
   rig.update(dt,{yawRate:followYaw,pitchRate:followPitch,lean,gait,beat,
     focused:focusButton||focusMouse!==null||input.keys.has('KeyQ'),
-    bodycam:bodycam&&bodycamStrength>0,quiet,slim:camera.aspect<.85,deadzone,
+    bodycam:bodycam&&bodycamStrength>0,quiet,fitWindow:true,slim:camera.aspect<.85,deadzone,
     strength:activeCapture(),speed:travelSpeed,harm,sprinting:travelSpeed>4.55,time});
   fx.update(dt,player);
   $('fall').style.opacity=String(harm);

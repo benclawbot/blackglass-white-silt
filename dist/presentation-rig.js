@@ -218,13 +218,15 @@ export function createPresentationRig() {
       relax(shock, 23, dt, .049);
     }
     const travel = slim ? .79 : 1;
-    // Focus is baked into the additive pose, not an edit to camera direction.
-    pose.x = side.value * loose * travel - (slim ? .088 : .232) * f;
-    pose.y = lift.value * loose + bounce.value + (slim ? .240 : .213) * f;
-    pose.z = push.value + .018*f;
-    pose.rx = pitch.value * loose + push.value*2.05 + bounce.value*.74 + .018*f;
-    pose.ry = yaw.value * loose - .075*f;
-    pose.rz = roll.value * loose + twist.value - .018*f;
+    // The fitted foreground uses this existing spring as its progress clock.
+    // Other consumers still receive the original additive pose by default.
+    const optical=input.fitWindow?0:f;
+    pose.x = side.value * loose * travel - (slim ? .088 : .232) * optical;
+    pose.y = lift.value * loose + bounce.value + (slim ? .240 : .213) * optical;
+    pose.z = push.value + .018*optical;
+    pose.rx = pitch.value * loose + push.value*2.05 + bounce.value*.74 + .018*optical;
+    pose.ry = yaw.value * loose - .075*optical;
+    pose.rz = roll.value * loose + twist.value - .018*optical;
     pose.shakeX = .046*shock.value + .069*twist.value;
     pose.shakeY = .124*jolt.value - .073*shock.value + .055*bounce.value;
     pose.shakeRoll = .075*shock.value + .167*twist.value - .044*jolt.value;

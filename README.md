@@ -294,3 +294,12 @@ the view. **Field Cam** retains the original camera, clean presentation and mix.
   Full forced for a matched comparison, median frame time was 118.6 ms Field
   Cam and 134.2 ms Bodycam (13% above the baseline). This does not meet the
   5% target with Full forced; hardware 1080p and physical mobile FPS are unverified.
+
+## Checkpoint V24 — Fit Focus to the actual window
+
+Tap **Focus**, or hold **Q** / right mouse. The clear window now moves to the
+center of the frame over roughly a quarter of a second, eases back on release,
+and scales by viewport aspect. The near end of the cosmetic foreground model
+moves below the center line instead of covering the view. The same spring drives
+the foreground, world zoom and fade of the outer reticle marks. Reduced Motion
+switches directly. No change to aim, hit detection, mission rules or render passes.
