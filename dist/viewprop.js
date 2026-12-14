@@ -3,6 +3,10 @@
 // models, font, images or extra requests; the contact shading travels with it.
 export function makeViewProp(T, viewScene) {
   const root=new T.Group(), xyz=[], colors=[], surface=[], triangles=[];
+  // Four art channels in one draw. Each byte distinguishes the stationary
+  // shell, near sleeve, far sleeve and removable fictional energy tile.
+  const bands=[];
+  let bandID=0;
   const V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z), tau=Math.PI*2;
   const {sin,cos,abs,max,min,PI}=Math;
   const stock=(hex,rough,metal=0,fibre=0,glow=0)=>[new T.Color(hex),rough,metal,fibre,glow];
@@ -22,14 +26,19 @@ export function makeViewProp(T, viewScene) {
     // Camera-space art only. Keep the glove, frame and pane in the same
     // shaped space so changes to the silhouette never open seams.
     const u=max(0,min(1,(p.z+340)/520)), near=u*u*(3-2*u);
-    p.x*=.96-.18*near;
+    p.x*=.86-.18*near;
+    // Pinch the backplate away from the arch, not the arch itself. A
+    // smooth change in section keeps the bevels and paint on the same skin.
+    const v=max(0,min(1,(p.z+83)/90)),neck=v*v*(3-2*v);
+    if(!bandID)p.x*=1-.30*neck;
+    if(bandID===2&&p.x<0)p.x*=1-.15*neck;
     p.y=8+(p.y-8)*(.99-.10*near);
     return p;
   }
   function point(p,mat,occlusion=1,edge=0) {
     if(transform)p.applyMatrix4(transform);
     taper(p);
-    xyz.push(p.x,p.y,p.z);
+    xyz.push(p.x,p.y,p.z);bands.push(bandID);
     const [c,r,m,f,g]=mat;
     colors.push(c.r*occlusion,c.g*occlusion,c.b*occlusion,edge);
     surface.push(r,m,f,g);
@@ -164,7 +173,7 @@ export function makeViewProp(T, viewScene) {
     [-499,34,30,11,8,.86],[-464,35,31,12,8,.7],[-448,48,44,12,7,.6]],4);
   casing(black,[[-516,32,28,11,8,.66],[-514,33,30,12,8,1],[-508,33,30,12,8,.9]],3);
   skin(basalt,[[-459,25,-21,25,.51],[-445,34,-29,35,.87],[-437,35,-39,36,.98],
-    [-366,36,-45,36,1],[-298,38,-53,36,.91],[-232,39,-57,36,.83],[-186,39,-49,36,.76],[-163,37,-42,34,.57]]);
+    [-366,36,-29,36,1],[-298,38,-33,36,.91],[-232,39,-38,36,.83],[-186,39,-37,36,.76],[-163,37,-35,34,.57]]);
   inset(0,36.4,-306,18,124,4,black);
   for(let i=0;i<9;i++){
     const z=-413+i*24;
@@ -179,10 +188,10 @@ export function makeViewProp(T, viewScene) {
       });
     }
   }
-  skin(wash,[[-193,34,-49,36,.60],[-184,43,-50,41,.9],[-179,43,-51,42,1],[-172,43,-53,42,.8],[-166,39,-50,40,.62]]);
-  skin(shellPaint,[[-173,37,-50,39,.61],[-165,42,-48,47,.88],[-158,42,-48,48,.95],
-    [-93,42,-47,48,.82],[-54,42,-43,48,.84],[-12,42,-42,48,1],[14,41,-42,48,.92],
-    [26,39,-41,47,.92],[40,34,-40,41,.66]]);
+  skin(wash,[[-193,34,-35,36,.60],[-184,43,-36,41,.9],[-179,43,-39,42,1],[-172,43,-39,42,.8],[-166,39,-36,40,.62]]);
+  skin(shellPaint,[[-173,37,-37,39,.61],[-165,42,-38,47,.88],[-158,42,-36,48,.95],
+    [-93,42,-33,48,.82],[-54,42,-30,48,.84],[-12,42,-30,48,1],[12,40,-32,48,.92],
+    [22,38,-33,47,.92],[33,32,-30,45,.79],[40,30,-27,41,.66]]);
   // The inlaid channel is dark recess / warm worn corner / paint, not glow.
   inset(0,48.3,-11,22,31,7,basalt);
   inset(0,49.45,-12,17,23,4,wash);
@@ -205,13 +214,59 @@ export function makeViewProp(T, viewScene) {
     stripe(mark,2.84,-4,-23,1.4,9,.79);
     stripe(oxide,2.84,1,-21,1.1,6);
   });
-  skin(black,[[18,34,-38,42,.5],[28,38,-39,45,.94],[35,37,-39,43,1],[48,35,-38,37,.62]]);
-  skin(basalt,[[37,32,-34,39,.61],[54,33,-38,37,.94],[87,32,-41,31,.87],
-    [121,31,-45,30,.74],[150,33,-47,32,.72],[185,35,-53,34,.68],[206,35,-58,30,.5]]);
-  for(let i=0;i<3;i++){
-    const z=54+i*18;
-    casing(wash,[[z,66-i,54,12,8-i*2,.54],[z+2,67-i,58,13,8-i*2,.93],[z+5,66-i,54,12,8-i*2,.62]],2);
+  // Worn twin side ribs and an inset stitched collar catch the grazing light.
+  for (const side of [-1,1]){
+    cord(black,2.35,[[side*31,46,-48],[side*31,46,-26],[side*31,46,8],[side*22,45,28],[side*16,42,37]],6);
+    cord(trim,1.4,[[side*33,45,-44],[side*33,45,-12],[side*33,45,8],[side*24,44,29],[side*18,41,37]],6);
+    cord(black,2.7,[[side*22,27,42],[side*18,28,52],[side*15,20,72],[side*13,11,89]],6);
+    cord(trim,1.45,[[side*21,27,42],[side*17,31,52],[side*14,23,72],[side*12,14,89]],5);
   }
+  local(0,39,42,1.16,0,0,()=>{
+    inset(0,0,0,17,5,3,black);
+    for(let i=-2;i<=2;i++)stripe(i===-2?oxide:trim,1.1,i*5,0,1,2.3);
+  });
+  // Interrupted negative space breaks up the old solid rectangular tail.
+  // Embossed binding, narrow return rail and stitched rubber cheek pad.
+  skin(black,[[18,32,-29,42,.5],[28,35,-29,44,.94],[35,31,-30,43,1],[46,27,-28,36,.62]]);
+  casing(graphite,[[35,36,43,9,4,.5],[44,49,45,9,5,.76],[52,48,41,10,3,1],
+    [89,42,29,11,-6,.83],[128,36,28,10,-18,.92],[178,42,26,8,-29,.74],[205,44,24,8,-36,.61]]);
+  casing(soot,[[68,39,8,4,8,.7],[75,47,11,4,10,1],[122,44,15,5,3,.93],
+    [163,46,14,5,-5,.88],[181,43,11,5,-10,.91],[186,37,6,3,-16,.63]],2);
+  for(let i=0;i<4;i++){
+    const z=86+i*18;
+    local(0,14-i*3.2,z,.175,0,0,()=>stripe(trim,0,0,0,11,1,.67));
+  }
+  for(const side of [-1,1]) {
+    cord(trim,2.3,[[side*22,11,50],[side*22,0,78],[side*18,-12,123],[side*20,-24,172]],5);
+  }
+  // A continuous soft loop, split finger space and a recessed orange accent
+  // in silhouette only. There are no simulated internal components.
+  loft(soot,[[0,-13,8,24,24,.46],[0,-37,13,26,27,.85],[0,-53,16,24,25,.70],
+    [0,-119,38,26,30,.75],[0,-136,44,30,32,.94],[0,-145,45,27,31,.65]],12,null,V(0,0,1));
+  loft(gasket,[[0,-26,-77,9,6,.52],[0,-53,-75,9,6,.85],[0,-67,-68,9,5,.89],
+    [0,-72,-52,9,5,1.07],[0,-72,-15,9,5,.88],[0,-66,5,9,5,.5]],9,null,V(0,0,1));
+  cord(oxide,3.7,[[0,-26,-30],[0,-44,-27],[0,-52,-30],[0,-56,-35]],6);
+  // The side of the industrial power tile carries the same oxide stripe as
+  // the recessed number panel. Its clipped corners stay legible at phone size.
+  local(0,-26,-127,0,0,PI*.5,()=>{
+    tile(basalt,-7,0,0,26,83,84,6,1,2);
+    tile(soot,-17,0,0,10,75,78,5,1,2);
+  });
+  bandID=3;
+  local(0,-92,-134,-.092,0,0,()=>{
+    tile(washed,0,-4,0,57,124,65,7,3,2);
+    tile(black,0,-63,0,63,17,70,6,2,2);
+    tile(trim,0,-56,0,62,6,69,4,1,1);
+    for(const side of [-1,1]){
+      local(side*28,0,0,0,0,-side*PI*.5,()=>{
+        inset(0,.7,0,48,28,4,basalt);
+        for(let i=-1;i<=1;i++) inset(-side*4,1.8,14*i,37,4.8,3,soot);
+        stripe(oxide,2.8,side*31,0,5,26);
+        stripe(mark,2.85,side*39,0,1.3,20);
+      });
+    }
+  });
+  bandID=0;
 
   // A continuous round-corner surround follows the same clear window as V12.
   // The open centre is never capped. Four bevel bands share the silhouette.
@@ -243,6 +298,7 @@ export function makeViewProp(T, viewScene) {
 
   // Work glove. The heel and thumb are distinct, non-spherical forms; small
   // crease changes, a piped edge and darker double leather reduce the mitten look.
+  bandID=1;
   const hand=loft(suede,[
     [-54,-37,-321,19,20,.48],[-67,-39,-315,29,29,.74],[-84,-37,-295,41,39,.94],
     [-95,-33,-272,45,49,.87],[-103,-34,-249,46,56,.94],[-107,-38,-224,48,58,.99],
@@ -291,7 +347,7 @@ export function makeViewProp(T, viewScene) {
   // Raised palm overlay and three compression pleats where fingers gather.
   for(let i=0;i<3;i++) {
     const row=hand[i+3];
-    cord(palm,1.8,row.slice(4,14).map((_,k)=>raised(row,k+4,k<5?3.7:.6).toArray()));
+    cord(suede,1.15,row.slice(4,13).map((_,k)=>raised(row,k+4,k<5?2.5:.45).toArray()));
   }
   const stitch=hand.slice(2,9).map(p=>raised(p,9,.94));
   cord(neoprene,1.48,stitch.map(p=>p.toArray()));
@@ -306,12 +362,12 @@ export function makeViewProp(T, viewScene) {
   // A folded winter oversleeve. Each channel drifts around the arm so folds
   // run on a bias, pinching near the cuff instead of forming stacked rings.
   const sleeveRows=[];
-  for(let i=0;i<=36;i++){
-    const u=i/36;
+  for(let i=0;i<=27;i++){
+    const u=i/27;
     const spread=58+36*Math.pow(u,.62);
     sleeveRows.push([-154-u*225,-69-88*u+13*sin(PI*u),-129+u*307,spread*1.12,spread, .64+.35*min(1,i/6)]);
   }
-  const jacket=loft(cloth,sleeveRows,32,(i,a)=>{
+  const jacket=loft(cloth,sleeveRows,22,(i,a)=>{
     const t=i*.88+4.1*sin(a*2+i*.13)+1.65*cos(a-.6)+.30*sin(i*1.09+a*4);
     const crease=.047*sin(t)+.02*sin(2.12*t+.6)+.019*cos(a*8-i*.2)+.012*sin(2.94*t+a);
     return [1+crease,1+crease,2.5*sin(t*.96),.90+min(.22,2.85*crease)+.08*sin(a*6+i*.23)];
@@ -342,17 +398,56 @@ export function makeViewProp(T, viewScene) {
     tile(washed,0,5,1,34,4,19,1.3,.9);
     for(let i=0;i<3;i++)tile(suede,-7+i*7,7.6,0,3,1.3,13,.5,.35,1);
   });
-  // Opposite thumb curls over the near bevel.
-  local(-29,0,0,0,0,0,()=>{
-  loft(suede,[[75,-27,-41,16,15,.37],[88,-19,-19,25,21,.58],[92,-22,14,31,32,.93],
-    [99,-27,36,38,38,1],[106,-40,68,44,47,.87],[118,-56,90,53,54,.79],
-    [135,-68,123,59,58,.67],[152,-84,151,48,57,.48]],18);
-  loft(leather,[[77,14,-74,7,7,.70],[85,11,-67,15,14,.91],[92,8,-44,20,18,.98],
-    [97,0,-33,19,18,.69],[102,-7,-20,26,21,.85],[108,-20,9,29,23,.56]],16);
-  loft(neoprene,[[105,-66,74,52,48,.54],[124,-72,100,67,63,.88],[154,-82,145,73,70,.72],[232,-153,235,91,93,.56]],20);
-
+  // Near hand is built around the inside contact silhouette: four rolled
+  // knuckles visible from the far side, relief pads and a thumb laid against
+  // the seam. The cuff continues into a second, separately folded sleeve.
+  bandID=2;
+  const near=loft(suede,[[22,-55,-11,16,21,.36],[29,-56,3,28,37,.61],
+    [36,-61,18,34,44,.82],[46,-68,40,40,45,.97],[51,-75,59,43,45,.9],
+    [59,-80,80,40,43,.84],[72,-90,97,36,41,.69],[88,-95,116,35,36,.51]],
+    18,(i,a)=>[1+.032*cos(3*a+i),1+.029*sin(i+3*a),1.7*cos(3*a-i),.92+.09*cos(i+4*a)]);
+  pad(near,1,6,-4,3,3.5,hide);
+  const seamLine=near.slice(1,7).map(row=>raised(row,2,3.2));
+  cord(strap,1.8,seamLine.map(v=>v.toArray()));
+  seamRun(near.slice(1,7).map(row=>raised(row,1,4.2)),.73,4.8);
+  for(let i=0;i<4;i++){
+    const y=-50-i*20,z=4+i*7;
+    const leatherFold=loft(i===0?hide:suede,[
+      [-8,y-1,z+21,8,9,.41],[-23,y,z+13,12,11,.62],[-28,y,z-1,13.5,11,.89],
+      [-24,y-1,z-12,14,11.8,.97],[-12,y-1,z-18,13,11,.88],[12,y-2,z-19,13,11,.83],
+      [30,y-4,z-14,13,12,.9],[45,y-6,z+2,14,12,.82],[47,y-8,z+14,11,10,.53]],11);
+    pad(leatherFold,1,4,1,5,1.8,palm);
+    cord(neoprene,1.15,leatherFold[3].slice(0,6).map((_,j)=>raised(leatherFold[3],j,1.7).toArray()),4);
+  }
+  const nearThumb=loft(leather,[[-33,12,-48,7,6,.44],[-40,15,-32,11,12,.80],
+    [-44,13,-18,14,15,1.08],[-46,11,-4,16,16,1.1],[-44,4,12,16,17,.89],
+    [-39,-3,24,17,17,1.1],[-35,-10,41,20,19,1.1],[-22,-27,53,21,22,1.02],
+    [-7,-53,59,25,26,.8],[16,-65,70,29,29,.67],[38,-74,78,29,31,.63]],15);
+  pad(nearThumb,1,4,2,7,2.6,neoprene);
+  pad(nearThumb,4,7,1,8,2.5,hide);
+  seamRun(nearThumb.slice(1,7).map(row=>raised(row,5,3.5)),.67,4.6);
+  cord(hide,1.4,nearThumb[4].slice(2,9).map((_,k)=>raised(nearThumb[4],2+k,2.8).toArray()),5);
+  const cuff=loft(strap,[[68,-90,90,37,41,.58],[74,-89,97,46,47,.74],
+    [80,-91,106,49,48,.90],[100,-96,122,52,51,.87],[108,-98,129,56,54,1],
+    [118,-103,138,60,59,.79],[123,-105,144,52,52,.78]],18);
+  for(const i of [1,4])cord(seam,1.8,cuff[i].slice(1,11).map(p=>p.toArray()),5);
+  const binding=loft(neoprene,[[89,-93,114,52,53,.72],[92,-94,116,55,56,1],
+    [105,-98,126,57,56,.88],[113,-100,131,60,57,.94],[117,-102,134,59,55,.72]],18);
+  seamRun(binding[2].slice(2,15).map(pt=>pt.clone().add(V(0,2,1))),.74,4.3);
+  const nearSleeve=[];
+  for(let i=0;i<=13;i++){
+    const u=i/13, r=(i<2?48+i*14:61+u*33);
+    nearSleeve.push([112+191*u,-100-85*u,131+179*u,r,r*1.07,.63+.33*min(1,i/3)]);
+  }
+  const coat=loft(cloth,nearSleeve,18,(i,a)=>{
+    const pinch=.048*sin(1.64*i+2.2*cos(3*a+.31*i))+.035*sin(i*3.73+4*a);
+    return [1+pinch,1+pinch,2*sin(i+a*3),.79+3*pinch];
   });
+  pad(coat,1,11,5,8,2.5,seam);
+  seamRun(coat.slice(1,11).map(row=>raised(row,6,3)),.72,5);
+  bandID=0;
   const geo=new T.BufferGeometry();
+  geo.setAttribute('bandID',new T.Uint8BufferAttribute(bands,1));
   geo.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
   geo.setAttribute('tint',new T.Float32BufferAttribute(colors,4));
   geo.setAttribute('finish',new T.Float32BufferAttribute(surface,4));
@@ -379,11 +474,16 @@ export function makeViewProp(T, viewScene) {
   grain.generateMipmaps=true;grain.needsUpdate=true;
   const flash=new T.PointLight(0xff9450,0,.95);
   const material=new T.ShaderMaterial({
-    uniforms:{grain:{value:grain},surge:{value:0},charge:{value:1},focusShape:{value:0}},
+    uniforms:{grain:{value:grain},surge:{value:0},charge:{value:1},focusShape:{value:0},
+      liftPose:{value:0},swap:{value:new T.Vector4()},drift:{value:new T.Vector3()}},
     vertexShader:`
       attribute vec4 tint;
       uniform float surge,charge,focusShape;
       attribute vec4 finish;
+      attribute float bandID;
+      uniform vec4 swap;
+      uniform float liftPose;
+      uniform vec3 drift;
       varying vec3 P,N,V;
       varying vec4 C;
       varying vec4 F;
@@ -394,8 +494,31 @@ export function makeViewProp(T, viewScene) {
         float rear=smoothstep(-75.,228.,p.z)*focusShape;
         p.x*=1.-.29*rear;
         p.y-=89.*rear;
+        // A single indexed draw, no CPU skinning. The cloth attachment
+        // fades from rigid fingers to a planted elbow; only the near cuff
+        // flexes. Sample grain in the unposed coordinates to avoid swimming.
+        vec3 n=normal;
+        if(swap.w>0.){
+          if(bandID==1.){
+            float carry=1.-smoothstep(-128.,235.,position.z);
+            float w=carry*swap.w;
+            float a=w*.33;
+            mat2 bend=mat2(cos(a),sin(a),-sin(a),cos(a));
+            vec2 pivot=vec2(-37.,-29.);
+            p.xy=pivot+bend*(p.xy-pivot);
+            n.xy=bend*n.xy;
+            p+=w*vec3(7.,-66.,104.)+carry*(swap.xyz+drift);
+          } else if(bandID==3.) p+=swap.xyz;
+          else if(bandID==2.) p.xy+=smoothstep(65.,235.,position.z)*swap.w*vec2(-18.,-22.);
+        }
         vec4 view=modelViewMatrix*vec4(p,1.);
-        P=p;N=normalMatrix*normal;V=-view.xyz;C=tint;F=finish;
+        // Keep both cloth ends below frame while the wrists swing in.
+        if(bandID==1.){
+          view.xy+=liftPose*smoothstep(-168.,147.,position.z)*vec2(-.23,-.51);
+          view.xy+=swap.w*smoothstep(-262.,-102.,position.z)*vec2(-.045,-.07);
+        }
+        if(bandID==2.)view.xy+=liftPose*smoothstep(116.,278.,position.z)*vec2(.11,-.11);
+        P=position;N=normalMatrix*n;V=-view.xyz;C=tint;F=finish;
         gl_Position=projectionMatrix*view;
       }`,
     fragmentShader:`
@@ -459,7 +582,7 @@ export function makeViewProp(T, viewScene) {
   });
   const tool=new T.Mesh(geo,material);
   tool.name='White Silt • worn stock and winter gloves';tool.scale.setScalar(.00098);
-  tool.rotation.set(.15,.155,-.05);tool.position.set(-.023,-.028,0);
+  tool.rotation.set(.138,.22,-.092);tool.position.set(-.057,.012,0);
   tool.onBeforeRender=()=>{material.uniforms.surge.value=flash.intensity;};
   // One transparent screen-space pane. No cloned world, render target,
   // alternate camera, magnification, or input/gameplay changes.
@@ -543,9 +666,44 @@ export function makeViewProp(T, viewScene) {
     offset.copy(glassLocal).multiplyScalar(root.scale.x).applyQuaternion(root.quaternion);
     root.position.copy(placed).sub(offset);
   }
+  // Pose only: sample the existing game clock so a pause, orientation
+  // change, dropped frame or retry can never leave the hands mid-cycle.
+  const tilt=new T.Quaternion(),dolly=V(),angle=new T.Euler();
+  const ease=(a,b,t)=>{
+    const u=max(0,min(1,(t-a)/(b-a)));
+    return u*u*(3-2*u);
+  };
+  function animateCycle(remaining,quiet,focus,camera) {
+    const {swap,drift,focusShape,liftPose}=material.uniforms;
+    liftPose.value=0;
+    swap.value.set(0,0,0,0);
+    drift.value.set(0,0,0);
+    if(quiet||!Number.isFinite(remaining)||remaining<=0||remaining>=.80)return;
+    const t=1-remaining/.80;
+    const hold=ease(0,.27,t)*(1-ease(.735,1,t));
+    const reach=ease(.09,.346,t)*(1-ease(.716,.942,t));
+    const arc=sin(PI*reach);
+    const lift=ease(.35,.528,t)*(1-ease(.536,.705,t));
+    const slip=sin(PI*lift);
+    const slipback=ease(.675,.716,t)*(1-ease(.716,.785,t));
+    const nod=sin(PI*hold);
+    const narrow=camera.aspect<.85;
+    const delta=.041*slip-.031*slipback;
+    liftPose.value=hold;
+    focusShape.value=focus*(1-hold);
+    // Rotate the entire prop and clear pane together. When exiting, blend
+    // back to that frame's actual Focus pose, not a cached orientation.
+    tilt.setFromEuler(angle.set(-.105+delta,.61+.08*lift,-.69-.12*lift+delta));
+    dolly.set(narrow?.094:.145,-.167+.014*lift,narrow?-.632:-.613);
+    root.position.lerp(dolly,hold);
+    root.position.y-=.032*nod;
+    root.quaternion.slerp(tilt,hold);
+    swap.value.set(-21*lift,-119*lift+8*slipback,15*slip+32*lift,reach);
+    drift.value.set(-63*arc,-42*arc,14*arc);
+  }
   function projectWindow(camera,out){
     root.updateMatrixWorld(true);
     return out.copy(glassLocal).applyMatrix4(root.matrixWorld).project(camera);
   }
-  return {root,flash,alpha,setCharge,frameFocus,projectWindow};
+  return {root,flash,alpha,setCharge,frameFocus,projectWindow,animateCycle};
 }

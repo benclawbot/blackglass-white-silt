@@ -23,6 +23,37 @@ function blockedByEnd({x,z}){
   const atWall=heater.x+(x-heater.x)*along;
   return smooth(2.92,3.65,Math.abs(z+40))*smooth(2.65,4.1,atWall);
 }
+// Reuse the level's 2D footprint, not a scene raycaster or a second map.
+// The source can sit ON a wall, so leave a small margin at each end.
+// Limit probes even for a distant landmark on the other side of a sector.
+function obstruction(open,p,q,d){
+  if(!open||!(d>.7))return 0;
+  const span=d-.6,steps=Math.min(64,Math.ceil(span/.36));
+  const length=span/steps;
+  let thickness=0;
+  for(let i=0;i<steps;i++){
+    const f=(.3+(i+.5)*length)/d;
+    if(!open(p.x+(q.x-p.x)*f,p.z+(q.z-p.z)*f)){
+      thickness+=length;
+      if(thickness>=2.4)return 1;
+    }
+  }
+  return thickness>0?.5+.5*smooth(.1,2.4,thickness):0;
+}
+const spokes=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[.707,-.707],[-.707,-.707]];
+// Keep authored roof / climate character; nearby hard boundaries add short
+// returns even outside. Sample only at the ambience rate, not per voice.
+function enclosure(open,p,roof){
+  if(!open)return roof;
+  let walls=0;
+  for(let i=0;i<spokes.length;i++){
+    const x=spokes[i][0],z=spokes[i][1];
+    if(!open(p.x+1.25*x,p.z+1.25*z))walls+=1;
+    else if(!open(p.x+2.85*x,p.z+2.85*z))walls+=.76;
+    else if(!open(p.x+5.4*x,p.z+5.4*z))walls+=.36;
+  }
+  return clamp(.83*roof+(.93-.6*roof)*walls/spokes.length);
+}
 function decodePCM(data,out){
   let sample=0,k=16;
   for(let i=0;i<out.length;i++){
@@ -229,7 +260,7 @@ function createGraph(ctx,initialStrength){
     try{rec.src.stop(now()+.021)}catch{}
     voices.delete(rec);
   }
-  function clip(key,level,panAt=0,speed=1,priority=1,delay=0,lowpass=0,endPan=null){
+  function clip(key,level,panAt=0,speed=1,priority=1,delay=0,lowpass=0,endPan=null,blocked=0){
     const time=now();
     if(level<.003)return;
     if(voices.size>=MAX_ONESHOTS){
@@ -253,13 +284,20 @@ function createGraph(ctx,initialStrength){
       src.connect(filter);filter.connect(vol);
     }else src.connect(vol);
     vol.connect(pos);pos.connect(fx);
+    // A muffled source has a less localised tail. Feed the filtered mono
+    // signal to the existing room/yard sends; no new voice or convolver.
+    let wash;
+    if(blocked>0&&ctx.createConvolver){
+      wash=volume(1.55*blocked);
+      vol.connect(wash);wash.connect(yard);wash.connect(room);
+    }
     if(pos.pan&&endPan!=null){
       pos.pan.setValueAtTime(panAt,at);
       pos.pan.linearRampToValueAtTime(endPan,at+.165);
     }
     const rec={src,vol,priority};voices.add(rec);
     src.onended=()=>{
-      voices.delete(rec);src.disconnect();filter?.disconnect();vol.disconnect();pos.disconnect();
+      voices.delete(rec);src.disconnect();filter?.disconnect();vol.disconnect();pos.disconnect();wash?.disconnect();
     };
     src.start(at);
   }
@@ -290,7 +328,9 @@ function createGraph(ctx,initialStrength){
     // roof its remaining presence comes from the open side of the bay.
     const front=.5+.27*Math.sin(t*.71+.56*Math.sin(t*.33))+.23*Math.cos(t*1.18);
     const sweep=.13*Math.sin(t*.91)+.061*Math.cos(t*1.89);
-    const gust=1+strength*(.22+drive*(.46+.22*Math.sin(t*7.23)));
+    // Leave air between movement accents; wind rises with exertion, rather
+    // than filling the quiet moments at a constant elevated level.
+    const gust=1+strength*(-.21+drive*(.81+.19*Math.sin(t*7.23)));
     const wet=(1-.75*indoors)*(.78+.36*front)*wind*gust;
     const tone=(.82+.31*front)*Math.pow(.117,indoors);
     gainTo(l.vol.gain,.072*wet*(1+sweep),.135);
@@ -313,13 +353,13 @@ function createGraph(ctx,initialStrength){
   return {clip,start,stop,beds,audible,setBodycam,transient};
 }
 
-export function createSoundscape({muted=false,contextFactory=null,sector=null}={}){
+export function createSoundscape({muted=false,contextFactory=null,sector=null,open=null}={}){
   const mix=Object.hasOwn(sectorMix,sector)?sectorMix[sector]:null;
   let ctx,graph,playing=false,disposed=false,hidden=false;
   let prev=null,actors=new Map(),nextStep=.36,foot=-1,lastSpeed=0,sinceTick=0;
   let nextAir=3.3,effort=0,breath=0,elapsed=0,listener={x:0,z:6,heading:0};
   let nextTurn=0,fabricCooldown=0,lastPass=0;
-  let micStrength=0,nextRadio=0;
+  let micStrength=0,nextRadio=0,nextPose=0;
   function setBodycam(amount=0){
     micStrength=Number.isFinite(amount)?clamp(amount):0;
     graph?.setBodycam(micStrength);
@@ -366,7 +406,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
     if(reset){
       prev=null;actors.clear();variants.clear();nextStep=.36;foot=-1;
       sinceTick=elapsed=lastSpeed=effort=breath=nextTurn=fabricCooldown=lastPass=0;
-      nextAir=3.3;nextRadio=0;graph?.stop();
+      nextAir=3.3;nextRadio=nextPose=0;graph?.stop();
     }
     hidden=!!doc?.hidden;playing=true;
     return !muted&&!hidden&&unlock();
@@ -399,7 +439,10 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
     const d=distance(at);
     const rolloff=1/(1+.075*d+.003*d*d);
     const dark=d<2.6?0:Math.max(1560,9400/(1+d*.156));
-    graph.clip(key,gain*rolloff,pan(at.x,at.z),speed,priority,delay,dark);
+    const wall=obstruction(open,listener,at,d);
+    const cutoff=wall?Math.min(dark||12000,9700*Math.exp(-2.58*wall)):dark;
+    graph.clip(key,gain*rolloff*(1-.72*wall),pan(at.x,at.z)*(1-.57*wall),
+      speed,priority,delay,cutoff,null,wall);
   }
   function cue(kind='shot',placed){
     if(!audible())return;
@@ -423,6 +466,26 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
       spatial(choose(ice?'spray':'talus',2),placed,ice?.37:.45,.91+Math.random()*.16,2,.05);
     }
     if(kind==='reset')graph.clip('reset',.30,.165,.935+Math.random()*.073,3);
+  }
+  function movementSounds(remaining,focus){
+    // Follow render progress, not wall time. Pause/resume, mute and tab
+    // changes cannot queue a burst of overdue events. The final settle is
+    // the existing 'reset' cue, emitted by the game exactly at completion.
+    const before=prev?.remaining||0;
+    const close=1+.5*micStrength;
+    if(remaining>0){
+      const from=before>0?1-before/.8:0,to=1-remaining/.8;
+      if(from<.08&&to>=.08)graph.clip(choose('cloth'),.19*close,.14,.94,3);
+      if(from<.38&&to>=.38)graph.clip(choose('cloth'),.155*close,-.22,1.24,3,0,4200);
+      if(from<.70&&to>=.70)graph.clip('click',.23*close,-.07,.82+.06*Math.random(),3);
+      return;
+    }
+    if(before||elapsed<nextPose)return;
+    const last=prev?.focus||0;
+    const lift=last<.32&&focus>=.32,lower=last>.68&&focus<=.68;
+    if(!lift&&!lower)return;
+    graph.clip(choose('cloth'),(lift?.116:.081)*close,lift?.16:-.08,lift?1.12:.88,2);
+    nextPose=elapsed+.12;
   }
   function foley(dt,p,s,stepPulse){
     if(!prev)return;
@@ -554,7 +617,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
       nextAir=elapsed+5.4+Math.random()*5.9;
     }
   }
-  function update(dt,p,s,cast,stepPulse){
+  function update(dt,p,s,cast,stepPulse,remaining=0,focus=0){
     if(!playing||disposed||!s||!p||!Number.isFinite(dt))return;
     listener=p;dt=clamp(dt,0,.25);
     if(audible()){
@@ -562,10 +625,12 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
       if(!prev||sinceTick<=0){
         if(mix){
           const at=s.station||{x:0,z:-8};
-          const distanceBlend=1/(1+.027*distance(at));
+          const range=distance(at),wall=obstruction(open,p,at,range);
+          const distanceBlend=1/(1+.027*range);
           const pulse=.86+.14*Math.sin(elapsed*.73);
-          graph.beds(elapsed,mix.damp,mix.motor*(.26+.74*distanceBlend)*pulse,
-            mix.rate+.042*Math.sin(elapsed*.45),pan(at.x,at.z)*.77,.06*Math.cos(elapsed*.21),mix.cut,mix.air,clamp(lastSpeed/5.25));
+          graph.beds(elapsed,enclosure(open,p,mix.damp),mix.motor*(.26+.74*distanceBlend)*pulse*(1-.65*wall),
+            mix.rate+.042*Math.sin(elapsed*.45),pan(at.x,at.z)*.77*(1-.57*wall),.06*Math.cos(elapsed*.21),
+            mix.cut*(1-.7*wall),mix.air,clamp(lastSpeed/5.25));
         }else{
           const bay=smooth(1.48,3.72,p.x)*(1-smooth(2.82,3.37,Math.abs(p.z+40)));
           const cage=clamp((-p.z-68.8)*.54)*clamp(2.8-Math.abs(p.x));
@@ -573,17 +638,18 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
           const power=s.phase>=2?1:s.stage==='charge'?clamp(s.progress||0):0;
           const near=clamp(1-distance(machine)/13);
           const furnace=machine===heater;
-          const blocked=furnace?blockedByEnd(p):0;
+          const blocked=Math.max(furnace?blockedByEnd(p):0,near>0?obstruction(open,p,machine,distance(machine)):0);
           const direct=pan(machine.x,machine.z);
-          const level=furnace?(.113+.079*power)*(1-.69*blocked):.062+.079*power;
-          const cutoff=furnace?340+(1-blocked)*near*near*(4380+940*power):3500;
+          const level=((furnace?.113:.062)+.079*power)*(1-.69*blocked);
+          const cutoff=furnace?340+(1-blocked)*near*near*(4380+940*power):3500*(1-.72*blocked);
           const opening=bay*.58*pan(1.58,-40);
-          graph.beds(elapsed,Math.max(bay,cage*.84),level*near**1.48,
+          graph.beds(elapsed,enclosure(open,p,Math.max(bay,cage*.84)),level*near**1.48,
             .79+.25*power,direct*.74*(1-.6*blocked),opening,cutoff,1,clamp(lastSpeed/5.25));
         }
         sinceTick=.082;
       }
       foley(dt,p,s,stepPulse);
+      movementSounds(remaining,focus);
       // Some sector captions contain a continuously changing degree count;
       // cue their milestones, not every revision of a navigation hint.
       if(micStrength&&s.caption&&elapsed>=nextRadio&&
@@ -602,6 +668,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null}={
     }else actors.clear();
     if(!prev)prev={};
     prev.x=p.x;prev.z=p.z;prev.heading=p.heading||0;
+    prev.remaining=remaining;prev.focus=focus;
     prev.caption=s.caption;prev.cleared=s.cleared;prev.station=s.station;prev.phase=s.phase;prev.stage=s.stage;prev.progress=s.progress;
     prev.open=s.total>0&&s.cleared>=s.total&&(s.stage==='gate'||s.stage==='done');
   }

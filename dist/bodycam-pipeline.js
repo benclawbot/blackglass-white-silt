@@ -14,20 +14,26 @@ export function captureFov(base,aspect,strength,focus,sprint,fallback=false){
   return clamp(base+(wide-base)*strength-9*strength*focus+4*strength*sprint,35,108);
 }
 
-export function createCapturePressure(){
+export function createCapturePressure(mobile=false){
   let tier=2,sum=0,count=0,bad=0,good=0,expensive=0;
   function reset(){tier=2;sum=count=bad=good=expensive=0;}
   function sample(ms){
-    if(!Number.isFinite(ms)||ms<2||ms>160)return tier;
+    if(!Number.isFinite(ms)||ms<2)return tier;
+    if(ms>160&&!mobile)return tier;
+    // A single shader compilation must not permanently shed the lens. A
+    // series of very long frames, however, must not evade the touch guard.
+    if(mobile)ms=Math.min(ms,90);
     sum+=ms;count++;
-    if(sum<570||count<8)return tier;
+    if(sum<(mobile?470:570)||count<8)return tier;
     const avg=sum/count;sum=count=0;
-    if(avg>19.1){bad++;good=0}
+    if(avg>(mobile?1000/55:19.1)){bad++;good=0}
     else if(avg<16.95){good++;bad=0}
     else{bad=good=0}
-    if(bad>=2){tier=Math.max(0,tier-1);bad=0}
+    if(bad>=2){
+      tier=mobile&&avg>33?0:Math.max(0,tier-1);bad=0;
+    }
     // Don't probe the costly tier during a scene where full capture is slow.
-    if(good>=12){tier=Math.min(2,tier+1);good=0}
+    if(good>=(mobile?22:12)){tier=Math.min(2,tier+1);good=0}
     return tier;
   }
   function overhead(ratio){

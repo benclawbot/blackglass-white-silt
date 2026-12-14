@@ -303,3 +303,24 @@ and scales by viewport aspect. The near end of the cosmetic foreground model
 moves below the center line instead of covering the view. The same spring drives
 the foreground, world zoom and fade of the outer reticle marks. Reduced Motion
 switches directly. No change to aim, hit detection, mission rules or render passes.
+
+## Checkpoint V25 — Solo Bodycam pass
+
+White Silt remains a single-player browser campaign. No matchmaking, backend
+or networked play was added. Missions, checkpoints, input and hit logic are
+unchanged.
+
+- The original fictional foreground prop has a narrower profile, visible
+  exterior details, and attached hand poses. Its existing recharge timer
+  now drives an on-screen animation; Focus still eases into the window.
+- Bodycam on supported touch browsers now bends the image in a lightweight
+  optical pass. Auto quality can fall back under sustained frame pressure,
+  and Low and Reduced Motion do not run it. Use **FPS ON** to check on-device.
+- Pause, choose **BODYCAM** and toggle **HUD: MINIMAL** for less on-screen
+  chrome. Pause, interaction, captions, critical feedback and touch controls
+  remain available. Field Cam keeps its standard HUD.
+- Scene dressing, character transitions and room-sensitive sound build on the
+  existing levels and assets. No reference game assets were copied.
+
+Verification: `node --test tests/*.mjs`. Actual mobile hardware frame rates
+aren’t claimed by the software rendering checks.

@@ -249,6 +249,10 @@ export function buildWorld(T, scene, renderer, terrainManager) {
       float puddle=wet*smoothstep(.50,.602,waterline);
       float edge=wet*(1.-smoothstep(.008,.084,abs(waterline-.519)));
       float contact=texture2D(ambientField,(siltPos.xz+vec2(12.,80.))/vec2(24.,96.)).r;
+      // Dirty snow catches against sheltered feet of posts and thresholds.
+      float seam=smoothstep(.22,.73,1.-contact+.23*grit.g-.17*frost.r);
+      crust*=1.-.55*seam;
+      wet=max(wet,seam*.72);
       vec3 mud=mix(raw,vec3(lum),.56)*vec3(.83,.81,.83)*(.65+frost.g*.93)*(.82+.42*grit.r);
       vec3 ice=mix(vec3(.15,.17,.20),vec3(.53,.59,.69),smoothstep(.31,.64,coverage+.11*grit.g));
       ice*=clamp(.71+lum*.72+detail*.57+.27*frost.r,.65,1.28);
@@ -400,6 +404,7 @@ export function buildWorld(T, scene, renderer, terrainManager) {
     normal.fromBufferAttribute(chip.normal,j).lerp(radial.fromBufferAttribute(chip.position,j),.48).normalize();
     chip.normal.setXYZ(j,normal.x,normal.y,normal.z);
   }
+  const gateGauge=.309;
   const steel=mat({roughness:.62,metalness:.39});
   const concrete=mat({map:panel,normalMap:panelN,normalScale:new T.Vector2(1.36,1.36),roughness:.76,emissive:0x151a1f});
   const rock=mat({map:gravel,roughness:.86,emissive:0x0e1318});
@@ -433,7 +438,11 @@ export function buildWorld(T, scene, renderer, terrainManager) {
         float film=patina.r*.52+grain.g*.34+patina.b*.14;
         float up=smoothstep(.18,.88,incline);
         float low=1.-smoothstep(-.51,.16,localPos.y-.12*film);
-        float rim=smoothstep(.456,.50,min(max(abs(localPos.y),abs(localPos.x)),max(abs(localPos.y),abs(localPos.z))));
+        // Only the second-largest coordinate lies near the radius on an
+        // actual edge. The old max(Y,...) labelled every horizontal face.
+        vec3 axis=abs(localPos);
+        float edge=max(min(axis.x,axis.z),min(axis.y,max(axis.x,axis.z)));
+        float rim=smoothstep(.458,.498,edge);
         ${kind===0?`
           vec3 mineral=texture2D(scree,washPos.zy*.81).rgb*weight.x+
                        texture2D(scree,washPos.xz*.92).rgb*weight.y+
@@ -475,6 +484,26 @@ export function buildWorld(T, scene, renderer, terrainManager) {
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.22,.27,.31)*grain.g,up*smoothstep(.43,.67,film));
         `}
       `);
+      if(kind===2){
+        // The glazed battens above the steel gates are too small to warrant
+        // extra lights. A local strip footprint follows their shared panel
+        // gauge and transform, fading down the face and across each edge.
+        shader.vertexShader='varying float gateLamp;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>',`#include <begin_vertex>
+           gateLamp=1.-step(.0001,abs(instanceMatrix[2].z-${gateGauge})+abs(instanceMatrix[1].y-2.41));`);
+        shader.fragmentShader='varying float gateLamp;\n'+shader.fragmentShader.replace(
+          '#include <opaque_fragment>',`
+           if(gateLamp>.5&&localPos.z>.49){
+             float down=.91-2.41*localPos.y;
+             float wing=max(0.,abs(localPos.x)-.21);
+             float pool=smoothstep(-.12,.08,down)/(1.+3.8*down*down+65.*wing*wing);
+             float rib=abs(fract((localPos.x+.5)*11.)-.5);
+             vec3 fixture=mix(vec3(.54,.78,1.),vec3(1.,.58,.22),1.-step(.5,abs(washPos.z+52.)));
+             outgoingLight+=fixture*pool*(.034+2.75*diffuseColor.rgb);
+             outgoingLight*=1.-.43*smoothstep(.39,.49,rib);
+           }
+           #include <opaque_fragment>`);
+      }
       if(kind===0){
         // Recover the tangent gradient of the projected mineral layer from
         // its screen derivatives. No UV seams and no extra triplanar reads.
@@ -789,7 +818,7 @@ export function buildWorld(T, scene, renderer, terrainManager) {
     const x=(inner+outer)*.5, grade=ground(0,z), span=abs(outer-inner);
     const paint=z===-23||z===-26.75?0x365564:z===-52?0x97543b:0x746952;
     box(concrete,0x858078,x,grade+1.105,z,span,3.29,.28);
-    girder(paint,x,grade+1.34,z,span-.18,2.41,.309);
+    girder(paint,x,grade+1.34,z,span-.18,2.41,gateGauge);
     girder(iron,x,grade+.095,z,span,.34,.375);
     for(const side of [-1,1]){
       girder(tar,x+side*(span*.5-.067),grade+1.27,z,.134,3.13,.42);
@@ -800,7 +829,26 @@ export function buildWorld(T, scene, renderer, terrainManager) {
     girder(0xd8b766,x,grade+.83,z,span-.21,.118,.361);
     girder(iron,x,grade+2.37,z+.206,1.33,.15,.25);
     box(lit,z===-52?0xf6c485:0xc2d3dc,x,grade+2.317,z+.246,1.21,.072,.215);
+    // Hinges, sunken handle, latch rod, laminated service badge. Reuse
+    // steel and timber batches, never widen the solid or the navigation map.
+    const direction=Math.sign(inner),u=x-.77*direction;
+    girder(iron,u,grade+1.22,z+.179,.194,.42,.051);
+    girder(0x9d9a89,u,grade+1.2,z+.225,.05,.28,.06);
+    girder(0x797671,x,grade+1.31,z+.179,.036,1.875,.055);
+    for(const dv of [.52,1.64]){
+      girder(0x777068,x,grade+dv,z+.204,.17,.10,.043);
+      girder(iron,x+direction*(span*.5-.184),grade+dv,z+.215,.31,.15,.06);
+    }
+    girder(0xbcb9a3,x-.287*direction,grade+1.75,z+.162,.316,.202,.012);
+    girder(0x972915,x-.287*direction,grade+1.79,z+.17,.31,.065,.011);
+    girder(tar,x-.287*direction,grade+1.714,z+.17,.245,.021,.011);
     settle(x,z,span*.84,1.2,.79);
+    for(let i=0;i<3;i++){
+      const a=x+.68*cos(z*5+i+inner),b=z+.61+.24*sin(2*z+i);
+      const yaw=i*1.2+x;
+      box(timber,0xbb8c59,a,surface(a,b)+.009,b,.26+.104*i,.047,.083,0,yaw,.042);
+      settle(a,b,.46,.15,.83,yaw);
+    }
   }
   // Offset pipes and a pair of enamel route blades above each junction.
   for(const z of [-23,-52]){

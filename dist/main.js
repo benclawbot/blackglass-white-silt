@@ -19,7 +19,7 @@ import { installMobileVisibility } from './mobile-visibility.js';
 import { createMobileEdges, createEdgeBudget } from './mobile-edges.js';
 import { createSceneLoad } from './scene-load.js';
 import { createPresentationRig } from './presentation-rig.js';
-import { createPresentationLens } from './presentation-lens.js';
+import { createPresentationLens, allowLens, allowMobileLens } from './presentation-lens.js';
 import { captureFov, captureStrength, createCapturePressure, createCaptureGpuMeter, updateMeter, captureClock } from './bodycam-pipeline.js';
 const $=id=>document.getElementById(id);
 const chapterKey=(()=>{
@@ -83,8 +83,9 @@ let gait=0, lean=0, headYaw=0, headPitch=0, followYaw=0, followPitch=0;
 let dustStep=0, impactFrom=null;
 const rig=createPresentationRig();
 let bodycam=false,focusButton=false,focusMouse=null,deadzone=.57,bodycamStrength=.86,baseFov=65,travelSpeed=0,previousGround=null;
-let lensDamage=0,stepPulse=false,recordHud=true,recordSecond=-1;
-const capturePressure=createCapturePressure();
+let lensDamage=0,stepPulse=false,recordHud=true,quietHud=false,recordSecond=-1;
+const capturePressure=createCapturePressure(mobile);
+let lensBlend=null;
 const optical={strength:0,time:0,panX:0,panY:0,exposure:1,whiteBalance:0,focus:0,damage:0,wet:0,
   flareX:0,flareY:0,flarePower:0,economy:false};
 const glints=[];
@@ -105,6 +106,7 @@ try{
  if(Number.isFinite(pref.deadzone))deadzone=clamp(pref.deadzone,0,1);
  if(Number.isFinite(pref.strength))bodycamStrength=clamp(pref.strength,0,1);
  recordHud=pref.hud!==false;
+ quietHud=pref.minimalHud===true;
 }catch{}
 function syncPresentation(save=false){
  text('bodycam',bodycam?'BODYCAM':'FIELD CAM');
@@ -118,6 +120,7 @@ function syncPresentation(save=false){
  $('bodycamHud').disabled=!bodycam;
  text('bodycamHud',recordHud?'REC ON':'REC OFF');
  const strength=activeCapture();
+ syncCaptureHud();
  document.body.classList.toggle('bodycam',strength>0);
  document.body.style?.setProperty?.('--capture-opacity',String(strength));
  $('captureHud').hidden=strength<=0||!recordHud;
@@ -126,7 +129,14 @@ function syncPresentation(save=false){
  capturePressure.reset();
  if(!bodycam)lens?.reset();
  captureGpu?.reset();
- if(save)try{window.localStorage.setItem(lensSetting,JSON.stringify({on:bodycam,deadzone,strength:bodycamStrength,hud:recordHud}));}catch{}
+ if(save)try{window.localStorage.setItem(lensSetting,JSON.stringify({on:bodycam,deadzone,strength:bodycamStrength,hud:recordHud,minimalHud:quietHud}));}catch{}
+}
+function syncCaptureHud(){
+ const enabled=activeCapture()>0&&quietHud;
+ $('bodycamQuietHud').disabled=!bodycam;
+ $('bodycamQuietHud').setAttribute('aria-pressed',String(quietHud));
+ text('bodycamQuietHud',quietHud?'HUD: MINIMAL':'HUD: STANDARD');
+ document.body.classList.toggle('capture-minimal',enabled);
 }
 function syncFocus(){
  $('focus').setAttribute('aria-pressed',String(focusButton));
@@ -135,7 +145,7 @@ function text(id,s){const node=$(id);if(node.textContent!==s)node.textContent=s}
 
 let prop;
 const fxLight=new T.PointLight(0xffad6c,0,7);scene.add(fxLight);
-const soundscape = createSoundscape({sector:chapter?.theme});
+const soundscape = createSoundscape({sector:chapter?.theme,open:(x,z)=>sceneWorld?.open?.(x,z)??true});
 syncPresentation();syncFocus();
 const renderBudget = createRenderBudget();
 let mobileEdges=null, edgeBudget=null;
@@ -353,6 +363,7 @@ function captureLight(dt){
  updateMeter(optical,dt,captureTheme[0]+best*.57,captureTheme[1]+best*.18);
 }
 function draw(dt,edges=false){
+ if(mode!=='play')graphics.setLens?.(false);
  sceneWorld.update?.(dt,time,mission.state);
  setpiece.update(dt,time,mission.state);
  cinema.update(dt,time,player,mission.state,quiet);
@@ -361,7 +372,16 @@ function draw(dt,edges=false){
  const play=mode==='play',p=rig.pose,strength=activeCapture();
  const low=$('quality').value==='low';
  const capture=play&&strength>0;
- const nextFov=play?captureFov(baseFov,camera.aspect,strength,p.focus,p.sprint||0,mobile||low)-(mobile?8:11)*p.focus*(1-strength*.48):baseFov;
+ const pixels=renderer.domElement.width*renderer.domElement.height;
+ const canUseLens=capture&&capturePressure.tier>0&&(mobile?allowMobileLens:allowLens)({mobile,quiet,low,
+  pressured:renderBudget.pressured(),width:renderer.domElement.width,height:renderer.domElement.height,strength});
+ // Keep an adaptive lens downgrade from looking like a sudden zoom.
+ const targetLens=canUseLens?1:0;
+ lensBlend=!mobile||!capture||low?null:lensBlend==null?targetLens:
+   lensBlend+(targetLens-lensBlend)*-Math.expm1(-dt*14);
+ const fullFov=captureFov(baseFov,camera.aspect,strength,p.focus,p.sprint||0,low);
+ const liteFov=lensBlend==null?fullFov:captureFov(baseFov,camera.aspect,strength,p.focus,p.sprint||0,true);
+ const nextFov=play?liteFov+(fullFov-liteFov)*(lensBlend??1)-(mobile?8:11)*p.focus*(1-strength*.48):baseFov;
  if(Math.abs(nextFov-camera.fov)>.015){camera.fov=nextFov;camera.updateProjectionMatrix()}
  if(play&&!quiet){
    if(capture){
@@ -372,8 +392,7 @@ function draw(dt,edges=false){
    camera.translateX(p.shakeX);camera.translateY(p.shakeY);camera.rotateZ(p.shakeRoll);
  }
  camera.updateMatrixWorld();camera.getWorldDirection(cameraDirection);
- const canUseLens=capture&&!mobile&&!low&&!renderBudget.pressured()&&capturePressure.tier>0;
- const probe=canUseLens&&renderer.domElement.width*renderer.domElement.height<=2100000&&captureGpu?.prime()===true;
+ const probe=canUseLens&&!mobile&&pixels<=2100000&&captureGpu?.prime()===true;
  water.update(camera,time,quiet,mobile);
  renderer.autoClear=true;
  const lightPulse=play&&!quiet&&worldFlashUntil>frame&&fxLight.intensity<.38;
@@ -384,13 +403,14 @@ function draw(dt,edges=false){
  }
  try{renderer.render(scene,camera)}
  finally{if(lightPulse){fxLight.position.copy(flashRestore);fxLight.intensity=savedIntensity;fxLight.color.setHex(savedColor);fxLight.distance=savedDistance}}
- if(mobileEdges)graphics.setEdges(mobileEdges.resolve(edges));
+ if(mobileEdges)graphics.setEdges(mobileEdges.resolve(edges&&!canUseLens));
  if(play){
   const slim=camera.aspect<.85;
   prop.root.position.set((slim?.106:.255)+p.x,(slim?-.259:-.246)+p.y,-.535+p.z);
   prop.root.scale.setScalar(slim?.765:.88);
   prop.root.rotation.set(-.083+p.rx,.038+p.ry,.018+p.rz);
   prop.frameFocus?.(p.focus,viewCam,p.z);
+  prop.animateCycle?.(reloading,quiet,p.focus,viewCam);
   $('reticle').style.setProperty?.('--focus-blend',String(p.focus));
   prop.alpha.opacity=quiet?0:kicked>.74?(kicked-.74)*1.8:0;
   prop.flash.intensity=quiet?0:kicked*kicked*1.35;
@@ -404,6 +424,7 @@ function draw(dt,edges=false){
    optical.panX=followYaw;optical.panY=followPitch;
    optical.focus=p.focus;optical.damage=lensDamage;optical.wet=captureTheme[2];
    optical.economy=capturePressure.tier===1;
+   optical.mobile=mobile;optical.low=low;optical.quiet=quiet;
    captureLight(dt);
    if(probe)captureGpu.startOptic();
    try{fullCapture=lens?.resolve(Math.max(harm*.56,clamp((travelSpeed-4.15)/1.2,0,1)*.72),optical)===true}
@@ -411,7 +432,8 @@ function draw(dt,edges=false){
   }
   if(!fullCapture)lens?.reset();
   document.body.classList.toggle('capture-lite',capture&&!fullCapture);
-  $('captureCrack').style.opacity=capture&&!fullCapture?String(lensDamage*strength*.62):'0';
+  graphics.setLens?.(mobile && fullCapture);
+  $('captureCrack').style.opacity=capture&&(!fullCapture||mobile)?String(lensDamage*strength*.62):'0';
  }
 }
 function update(ts){
@@ -424,7 +446,7 @@ function update(ts){
  }else staticSlate=null;
  time+=dt;
  if(mode==='play'){
-  if(!document.hidden&&!mobile&&activeCapture()>0)capturePressure.sample(elapsed);
+  if(!document.hidden&&activeCapture()>0)capturePressure.sample(elapsed);
   if(!document.hidden && renderBudget.sample(elapsed)){zoomSize();graphics.pressure();}
   walk(dt);
   watchMotion(dt);
@@ -448,7 +470,7 @@ function update(ts){
   fx.update(dt,player);
   $('fall').style.opacity=String(harm);
   cast.update(s.actors,dt,sceneWorld.ground,{x:player.x,z:player.z});
-  soundscape.update(dt,player,s,cast,stepPulse);
+  soundscape.update(dt,player,s,cast,stepPulse,reloading,rig.pose.focus);
   if(activeCapture()>0&&recordHud){
    const sec=Math.floor(s.elapsed||0);
    if(sec!==recordSecond){
@@ -537,6 +559,7 @@ $('bodycam').addEventListener('click',()=>{bodycam=!bodycam;syncPresentation(tru
 $('bodycamDeadzone').addEventListener('input',()=>{deadzone=clamp(Number($('bodycamDeadzone').value)||0,0,1);syncPresentation(true)});
 $('bodycamStrength').addEventListener('input',()=>{bodycamStrength=clamp(Number($('bodycamStrength').value)||0,0,1);syncPresentation(true)});
 $('bodycamHud').addEventListener('click',()=>{recordHud=!recordHud;syncPresentation(true)});
+$('bodycamQuietHud').addEventListener('click',()=>{if(!bodycam)return;quietHud=!quietHud;syncPresentation(true)});
 function pauseGame(){
  if(mode==='play')slate('pause');
 }

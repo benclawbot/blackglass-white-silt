@@ -1,11 +1,20 @@
 // An optional display-space lens, composited after the two 3D scenes and
 // before the DOM. The framebuffer already includes exposure, ACES and sRGB.
 export const LENS_PIXEL_LIMIT=2_100_000;
+export const MOBILE_LENS_PIXEL_LIMIT=1_300_000; // 5.2 MB RGBA8 maximum
 const limit=(x,a,b,fallback=0)=>Number.isFinite(x)?Math.max(a,Math.min(b,x)):fallback;
 const unit=(x,fallback=0)=>limit(x,0,1,fallback);
 export function allowLens({mobile=false,quiet=false,low=false,preset,pressured=false,width,height,strength=1}){
   return !mobile&&!quiet&&!low&&preset!=='low'&&!pressured&&unit(strength)>0&&
     Number.isInteger(width)&&Number.isInteger(height)&&width>=2&&height>=2&&width*height<=LENS_PIXEL_LIMIT;
+}
+
+// Phones never run the desktop sensor shader, not even at High quality.
+// Require an explicit capture strength so stale or incomplete state is safe.
+export function allowMobileLens({mobile,quiet,low,preset,pressured,width,height,strength}){
+  return mobile===true&&!quiet&&!low&&preset!=='low'&&!pressured&&unit(strength)>0&&
+    Number.isInteger(width)&&Number.isInteger(height)&&width>=2&&height>=2&&
+    width*height<=MOBILE_LENS_PIXEL_LIMIT;
 }
 
 // Inverse-warp radius uses the sensor half-diagonal, not independently
@@ -147,6 +156,35 @@ const glass=`
     gl_FragColor=vec4(c,1.);
   }`;
 
+// Touch: the image plane, including the foreground, is curved in one draw.
+// Base path: one filtered fetch. With headroom a second sample contributes
+// edge-only colour separation. No sensor plate, motion stack or readPixels.
+// Keep the centre exactly fixed even mid-pan; the DOM never gets distorted.
+const touchGlass=`
+  varying vec2 p;
+  uniform sampler2D source;
+  uniform vec2 pan;
+  uniform float ratio,amplitude,warp,exposure,whiteBias;
+  uniform bool economy;
+  void main(){
+    vec2 sensor=p*vec2(ratio,1.);
+    float r=dot(sensor,sensor)/(1.+ratio*ratio);
+    float scale=1.-warp*(.275-r*(.19+.085*r));
+    vec2 uv=.5+.5*p*scale+pan*p.y*.0025;
+    vec3 c=texture2D(source,clamp(uv,0.,1.)).rgb;
+    if(!economy){
+      vec3 offset=texture2D(source,clamp(uv+p*r*.00255,0.,1.)).rgb;
+      c+=vec3(.72,.14,0.)*(offset-c)*(amplitude*r);
+    }
+    float y=dot(c,vec3(.2126,.7152,.0722));
+    vec3 response=mix(c,vec3(y),.115)*exposure;
+    response*=vec3(1.)+whiteBias*vec3(.05,.005,-.06);
+    response=(response-.031)*1.092+mix(vec3(-.008,.008,.014),vec3(.017,.006,-.012),y);
+    response-=max(response-.89,0.)*.34;
+    float falloff=.16*r+.40*smoothstep(.13,.94,r)+.38*smoothstep(.78,1.,r);
+    gl_FragColor=vec4(mix(c,clamp(response,0.,1.),amplitude)*(1.-amplitude*falloff),1.);
+  }`;
+
 const neutral={};
 export function createPresentationLens(T,renderer){
   if(typeof renderer.copyFramebufferToTexture!=='function')return null;
@@ -165,6 +203,7 @@ export function createPresentationLens(T,renderer){
     vertexShader:`varying vec2 p;void main(){p=position.xy;gl_Position=vec4(p,0.,1.);}`,
     fragmentShader:glass
   });
+  let touchMat;
   const mesh=new T.Mesh(geo,mat);mesh.frustumCulled=false;scene.add(mesh);
   const budget={};
   function reset(){
@@ -178,7 +217,13 @@ export function createPresentationLens(T,renderer){
       budget.width=size.x;budget.height=size.y;
       budget.mobile=state.mobile;budget.quiet=state.quiet;budget.strength=state.strength;
       budget.low=state.low;budget.preset=state.preset;budget.pressured=state.pressured;
-      if(!allowLens(budget)||renderer.getRenderTarget?.()){reset();return false}
+      const touch=state.mobile===true;
+      if(!(touch?allowMobileLens(budget):allowLens(budget))||renderer.getRenderTarget?.()){reset();return false}
+      if(touch)touchMat??=new T.ShaderMaterial({
+        uniforms:u,depthTest:false,depthWrite:false,toneMapped:false,
+        vertexShader:mat.vertexShader,fragmentShader:touchGlass
+      });
+      mesh.material=touch?touchMat:mat;
       if(!screen||screen.image.width!==size.x||screen.image.height!==size.y){
         reset();screen=new T.FramebufferTexture(size.x,size.y);
         screen.minFilter=screen.magFilter=T.LinearFilter;
@@ -186,7 +231,7 @@ export function createPresentationLens(T,renderer){
         u.ratio.value=size.x/size.y;
       }
       u.economy.value=!!state.economy;
-      if(!u.economy.value&&!u.plate.value)u.plate.value=plateTexture(T);
+      if(!touch&&!u.economy.value&&!u.plate.value)u.plate.value=plateTexture(T);
       const strength=unit(state.strength,1);
       u.amplitude.value=strength;u.warp.value=strength*(1-.78*unit(state.focus));
       u.energy.value=unit(energy);
@@ -211,7 +256,7 @@ export function createPresentationLens(T,renderer){
     finally{renderer.autoClear=clear}
   }
   function dispose(){
-    disabled=true;reset();u.plate.value?.dispose();u.plate.value=null;mat.dispose();geo.dispose();
+    disabled=true;reset();u.plate.value?.dispose();u.plate.value=null;mat.dispose();touchMat?.dispose();geo.dispose();
   }
   return {resolve,reset,dispose};
 }

@@ -923,7 +923,8 @@ export function createCast(T,scene){
     floor.name='Contact';floor.renderOrder=1;root.add(floor,body);scene.add(root);
     const wi=heavy?1.04:runner?.95:1;
     body.scale.set(wi,heavy?1.035:runner?.985:1,wi);
-    const h={root,body,floor,b:r.b,lamp,expression,kind,x:a.x,z:a.z,angle:0,first:true,phase,stride:0,vx:0,vz:0,next:phase<3.14159?1:-1,alert:0,sign:phase<3.14159?1:-1,drop:0,hit:0};
+    const h={root,body,floor,b:r.b,lamp,expression,kind,x:a.x,z:a.z,angle:0,first:true,phase,stride:0,vx:0,vz:0,next:phase<3.14159?1:-1,alert:0,sign:phase<3.14159?1:-1,drop:0,hit:0,
+      shoulder:0,cuff:0,fallSide:0,fallPace:0};
     live.set(a.id,h);return h;
   }
   function discard(h){
@@ -976,6 +977,7 @@ export function createCast(T,scene){
     if(!h.feet || distance>.6){
       h.feet=[{s:-1},{s:1}];
       h.wait=0;h.air=null;h.support=0;h.beat=0;
+      h.strikeAge=1;h.strikeLoad=0;
       h.chestBeat=h.armBeat=h.wristBeat=h.roll=h.cruiseX=h.cruiseZ=0;
       for(const f of h.feet){
         f.x=a.x+f.s*(tx*width+tz*stagger);f.z=a.z+f.s*(tx*stagger-tz*width);
@@ -1021,6 +1023,7 @@ export function createCast(T,scene){
       h.next=-f.s;h.wait=cadence-elapsed;
     }
     let transfer=0;
+    h.strikeAge+=dt;
     if(h.air){
       const f=h.air;
       // Replan in flight only. A newly planted ankle is never dragged after
@@ -1040,7 +1043,8 @@ export function createCast(T,scene){
       const advance=Math.max(dt/f.duration,distance/f.budget,(1-f.t)*distance/(room+distance));
       const t=f.t=clamp(f.t+advance);
       const u=ease(t),remain=Math.min(f.duration*(1-t),room/Math.max(.3,pace))+f.lead;
-      const follow=1-Math.exp(-dt*(18-6*t));
+      // Finish a stride into a stable contact, not a moving target.
+      const follow=(1-Math.exp(-dt*(18-6*t)))*(1-fall(t,.73,1));
       f.goalX=mix(f.goalX,f.restX+h.vx*remain,follow);
       f.goalZ=mix(f.goalZ,f.restZ+h.vz*remain,follow);
       const arch=4*t*(1-t), sweep=f.s*arch*arch*(fast?.049:.033);
@@ -1066,7 +1070,10 @@ export function createCast(T,scene){
       if(t>=1){
         h.air=null;
         if(pace>.76)h.wait=0;
-        if(!dead)h.body.userData.footstep++;
+        if(!dead){
+          h.body.userData.footstep++;
+          h.strikeAge=0;h.strikeLoad=f.s*clamp(pace*.42);
+        }
       }
     }
     h.support=mix(h.support,transfer,1-Math.exp(-dt*23));
@@ -1074,7 +1081,21 @@ export function createCast(T,scene){
       const x=f.x-a.x,z=f.z-a.z;
       f.lx=(tx*x-tz*z)/h.body.scale.x;
       f.lz=(tz*x+tx*z)/h.body.scale.z;
-      const terrain=typeof ground==='function'?(ground(f.x,f.z)||0)-h.root.position.y:0;
+      // Sample the actual boot-sized plane and lock it in world space.
+      // Body rotation must not rock a stationary shoe on uneven ground.
+      // Reuse the sample through stance, including while pivoting.
+      if(f.x!==f.groundX||f.z!==f.groundZ){
+        f.groundX=f.x;f.groundZ=f.z;
+        f.heightAt=f.gx=f.gz=0;
+        if(typeof ground==='function'){
+          const r=.083;
+          f.heightAt=ground(f.x,f.z)||0;
+          f.gx=clamp(((ground(f.x+r,f.z)||0)-(ground(f.x-r,f.z)||0))/(2*r),-.24,.24);
+          f.gz=clamp(((ground(f.x,f.z+r)||0)-(ground(f.x,f.z-r)||0))/(2*r),-.24,.24);
+        }
+      }
+      const terrain=f.heightAt-h.root.position.y, scale=h.body.scale.x/h.body.scale.y;
+      f.sx=(tx*f.gx-tz*f.gz)*scale; f.sz=(tz*f.gx+tx*f.gz)*scale;
       f.ly=.096+f.lift+Math.max(.194*f.pitch,-.065*f.pitch)+terrain/h.body.scale.y;
     }
     const [l,r]=h.feet;
@@ -1082,7 +1103,7 @@ export function createCast(T,scene){
   }
   // The bind pose has a small bend built in. Solve around those real vectors,
   // in the moving pelvis frame, then undo the joint chain for the boot.
-  function legPose(h,f,x,y,z,land,sx,sz,reach){
+  function legPose(h,f,x,y,z,land,reach){
     const b=h.b,s=f.s,thigh=b['thigh'+s],knee=b['shin'+s],boot=b['foot'+s];
     v.set(x,y,z).sub(b.hips.position).applyQuaternion(inv).sub(thigh.position);
     const toe=clamp(wrap(f.yaw-h.angle),-1.02,1.02)*(1-reach)+s*(.097+.23*land);
@@ -1093,7 +1114,7 @@ export function createCast(T,scene){
     const hip=-Math.atan2(vz,down)-Math.atan2(kneeB*Math.sin(bend),kneeA+kneeB*Math.cos(bend));
     thigh.rotation.set(hip-bindA,yaw,roll,'YZX');
     knee.rotation.x=bend+bindA-bindB;
-    sole.setFromEuler(rot.set(-Math.atan(sz)*(1-land),toe,Math.atan(sx)*(1-land),'ZXY'));
+    sole.setFromEuler(rot.set(-Math.atan2(f.sz,Math.sqrt(1+f.sx*f.sx))*(1-land),toe,Math.atan(f.sx)*(1-land),'ZXY'));
     sole.multiply(rocker.setFromEuler(rot.set(f.pitch*(1-reach)-.9*land,0,s*.31*land,'XYZ')));
     boot.quaternion.copy(b.hips.quaternion).multiply(thigh.quaternion).multiply(knee.quaternion).invert().multiply(sole);
     return toe;
@@ -1109,16 +1130,29 @@ export function createCast(T,scene){
       const dx=a.x-h.x,dz=a.z-h.z,d=Math.hypot(dx,dz),speed=d/Math.max(dt,1e-4);
       const aggro=clamp(Number(a.alert)||0);
       const dead=(a.hp<=0||a.down>0),target=dead?0:fall(speed,.04,2.06);
+      // Settled bodies stay visible but don't need IK or new decal uploads.
+      if(dead&&h.drop===1&&d===0)continue;
       const sign=h.sign,heavy=h.kind==='heavy',runner=h.kind==='runner';
       const wake=clamp(Number(a.wake??1)),entry=clamp(Number(a.entry??wake));
       const pulse=dead?0:clamp(Number(a.pulse)||0);
+      // Drive the lamp immediately, but transfer the short gesture through
+      // the shoulder and then the forearm. No frame-sized hand jumps.
+      h.shoulder=mix(h.shoulder,pulse,1-Math.exp(-dt*(pulse>h.shoulder?21:13)));
+      h.cuff=mix(h.cuff,h.shoulder,1-Math.exp(-dt*18));
+      if(dead&&!h.drop){
+        const x=Math.cos(h.angle),z=Math.sin(h.angle);
+        h.fallSide=clamp((x*h.vx-z*h.vz)*.54+.24*h.support,-1,1);
+        h.fallPace=clamp((z*h.vx+x*h.vz)*.4,-1,1);
+      }
       h.stride=mix(h.stride,target,1-Math.exp(-dt*(target>h.stride?10:7)));
       h.alert=mix(h.alert,aggro,1-Math.exp(-dt*(heavy?5:8)));
       h.hit=mix(h.hit,dead?0:clamp(Number(a.hit)||0),1-Math.exp(-dt*24));
       if(dead)h.drop=Math.max(clamp(Number(a.down)||0),Math.min(1,h.drop+dt*.97));else h.drop=0;
       const n=h.drop+.037*Math.sin(h.phase)*Math.sin(Math.PI*h.drop);
       const falling=fall(n,.11,.825),land=fall(n,.5,.86),fold=fall(n,.03,.49)*(1-land);
-      const jolt=Math.sin(fall(n,.74,1)*Math.PI);
+      const jolt=Math.sin(fall(n,.74,.95)*Math.PI);
+      const slide=h.fallSide*(fall(n,.10,.72)+.09*jolt);
+      const spill=.50*sign+.28*Math.sin(h.phase)+.48*h.fallSide;
       const focus=Math.atan2((p.x??0)-a.x,(p.z??1)-a.z);
       let facing=focus;
       if(d>.0001){
@@ -1133,7 +1167,7 @@ export function createCast(T,scene){
       h.root.rotation.y=h.angle;
       const tx=Math.cos(h.angle),tz=Math.sin(h.angle),r=.31+.42*land;
       let sx=0,sz=0;
-      if(typeof ground==='function'){
+      if(land>0&&typeof ground==='function'){
         sx=clamp((ground(a.x+r*tx,a.z-r*tz)-ground(a.x-r*tx,a.z+r*tz))/(2*r),-.24,.24);
         sz=clamp((ground(a.x+r*tz,a.z+r*tx)-ground(a.x-r*tz,a.z-r*tx))/(2*r),-.24,.24);
       }
@@ -1143,6 +1177,10 @@ export function createCast(T,scene){
       const kneel=(1-wake)*(1-falling),approach=(1-entry)*(1-falling);
       const walk=h.stride*(1-fall(n,0,.45)),alert=h.alert*(1-falling)*wake;
       const m=h.beat*walk,support=h.support*(1-falling);
+      // Heel strike, then shoulder drop and a delayed response at the wrist.
+      // Use the same event as the audible step, independent of actor clocks.
+      const beat=h.strikeAge*(heavy?4.7:runner?6.3:5.4);
+      const catchStep=h.strikeLoad*(1-falling)*(beat<1?16*beat*beat*(1-beat)*(1-beat):0);
       const breath=Math.sin(time*(heavy?2.32:runner?3.45:2.81)+h.phase)*(1-land);
       const sway=Math.sin(time*(1.38+.27*Math.sin(h.phase))+h.phase)*(1-land);
       const shift=Math.sin(time*1.37+h.phase)*alert*(1-walk);
@@ -1188,8 +1226,8 @@ export function createCast(T,scene){
         +.022*h.roll*h.roll+.111*surge;
       const compression=.024*h.cruiseX*h.cruiseX+.048*plant-.016*settle+.019*wheel*wheel;
       const hipY=.909-compression-.048*walk+.016*support*support+.004*breath-(runner?.315:heavy?.27:.289)*kneel-.064*hurt-.018*alert-.027*heavy;
-      b.hips.position.set((heavy?.057:.039)*support+sign*(.079*fold+.043*kneel)+.033*weight-.019*wheel,hipY,-.117*fold-.052*kneel-.037*plant+.016*settle);
-      b.hips.rotation.set(0,-.124*m+sign*.16*falling+.32*twist-.11*wheel,sign*(hurt*.049+.068*fold)-.049*weight+.051*support);
+      b.hips.position.set((heavy?.057:.039)*support+sign*(.079*fold+.043*kneel)+.033*weight-.019*wheel+.17*slide,hipY,-.117*fold-.052*kneel-.037*plant+.016*settle+.113*h.fallPace*falling);
+      b.hips.rotation.set(0,-.124*m+(.16*sign-.35*h.fallSide)*falling+.32*twist-.11*wheel,sign*(hurt*.049+.068*fold)-.049*weight+.051*support);
       // Shift over the two actual sockets, not over the actor origin. The
       // lower or farther boot limits the pelvis height, so the knees keep a
       // little flex over ruts, short steps and abrupt changes in pace.
@@ -1223,19 +1261,23 @@ export function createCast(T,scene){
         pos.y=mix(h.height,pos.y,1-Math.exp(-dt*(heavy?23:31)));
       h.height=pos.y;
       b.hips.position.y=mix(b.hips.position.y,.203,fall(n,.04,.81))-.083*fold+.022*jolt;
-      b.body.rotation.set(mix(.051+tilt+.116*plant-.072*settle+.046*wheel*wheel+.062*alert+.014*breath-.28*hurt+(heavy?.079:0),-1.532,falling)+.29*fold+.086*jolt+(heavy?.24:.33)*kneel-.074*pulse,
-        .124*m+(.083+.05*drift)*h.chestBeat+.081*bank+chestYaw+.11*wheel+hurt*sign*.14+.097*shift+.68*twist+sign*.19*approach,
-        sign*(.032*sway+.164*hurt+(.19+.085*Math.sin(h.phase))*fold+.073*falling-.078*kneel)+.078*weight-.047*support-.039*h.roll-lean-.037*wheel);
-      b.head.rotation.set(-.033+.184*check-.096*walk-.069*surge-.056*alert+.024*breath-.071*kneel-.21*hurt+.265*fold+.19*land-(heavy?.076:0),
+      b.body.rotation.set(mix(.051+tilt+.116*plant-.072*settle+.046*wheel*wheel+.062*alert+.014*breath-.28*hurt+(heavy?.079:0),-1.566,falling)+.29*fold+.086*jolt+(heavy?.24:.33)*kneel-.074*h.shoulder+.023*Math.abs(catchStep),
+        .124*m+(.083+.05*drift)*h.chestBeat+.081*bank+chestYaw+.11*wheel+hurt*sign*.14+.097*shift+.68*twist+sign*.19*approach+.075*spill*land+.165*slide*(1-land),
+        sign*(.032*sway+.164*hurt+(.19+.085*Math.sin(h.phase))*fold+.073*falling-.078*kneel)+.078*weight-.047*support-.039*h.roll-lean-.037*wheel-.036*catchStep-.29*slide);
+      // The pack stops first. Let the neck roll back into the hood a
+      // fraction later; otherwise the head stays visibly raised at rest.
+      const recline=fall(n,.66,.979);
+      b.head.position.z=.038-.052*recline;
+      b.head.rotation.set(-.033+.184*check-.096*walk-.069*surge-.056*alert+.024*breath-.071*kneel-.21*hurt+.265*fold+.19*land-.71*recline-(heavy?.076:0),
         -.083*h.chestBeat+.129*check+.95*lead-chestYaw+glance-.48*land*sign-.057*shift-.81*twist-sign*.37*approach,
-        -.095*hurt*sign+.07*sign*land+.016*support+.022*h.roll+.68*lean-.042*shift);
+        -.095*hurt*sign+.07*sign*land+.016*support+.022*h.roll+.68*lean-.042*shift+.023*catchStep+.17*spill*fall(n,.68,1));
       inv.copy(b.hips.quaternion).invert();
       for(const f of h.feet){
         const s=f.s,reach=fall(n,.22,.85);
-        const footX=mix(f.lx,s*(.192+.04*Math.sin(h.phase))+.043*sign,reach);
-        const footZ=mix(f.lz,.669+s*sign*(runner?.103:.072),reach);
+        const footX=mix(f.lx,s*(.216+.04*Math.sin(h.phase))+.043*sign-.09*slide,reach);
+        const footZ=mix(f.lz,.656+s*spill*.101+.08*h.fallPace,reach);
         const footY=mix(f.ly,.121,reach)+.008*fold;
-        const toe=legPose(h,f,footX,footY,footZ,land,sx,sz,reach);
+        const toe=legPose(h,f,footX,footY,footZ,land,reach);
         // Project the centre of the rubber sole, including its toe-out and
         // heel roll. The ankle joint itself sits 68 mm behind that centre.
         v.set(0,-.095,.068).applyQuaternion(sole);
@@ -1258,13 +1300,18 @@ export function createCast(T,scene){
         // Brief unsynchronised checks on the forearm display. The shoulders
         // lead and the wrist follows rather than both arms moving as one.
         const raise=carry*(1-alert)+hold*alert*(1-(runner?.47:.18)*walk-(leading?.38:.56)*free)+check*(leading?.37:-.095);
-        arm.rotation.set(mix(-raise+swing-.28*hurt-(brace?.73:.015)*kneel-(leading?.63:-.13)*pulse,
-          -.044+.091*s*sign,falling),s*(-.105-alert*(leading?.39:.16)*(1-.72*free)+.046*sway-.32*approach*(brace?1:0)),
-          s*(.083+.03*walk+.066*Math.abs(wheel)+.061*settle+.044*Math.abs(side)*(1-falling)+(leading?.12:.051)*alert+.165*hurt+.55*fold+(.27+.19*s*sign)*land+.13*kneel)+.036*weight);
+        // Each sleeve trails the torso independently, then comes to rest
+        // alongside the hips rather than remaining suspended above the floor.
+        const delay=brace?0:.065;
+        const release=fall(n,.54+delay,.92+delay);
+        const lag=fall(n,.61+delay,.935+delay);
+        arm.rotation.set(mix(-raise+swing-.28*hurt-(brace?.73:.015)*kneel-(leading?.63:-.13)*h.shoulder+s*.052*catchStep,
+          -.10+.074*s*sign,falling)+release*(.46-.137*s*spill-.074*s*sign),s*(-.105-alert*(leading?.39:.16)*(1-.72*free)+.046*sway-.32*approach*(brace?1:0)),
+          s*(.083+.03*walk+.066*Math.abs(wheel)+.061*settle+.044*Math.abs(side)*(1-falling)+(leading?.12:.051)*alert+.165*hurt+.55*fold+(.39+.245*s*spill)*land+.13*kneel)+.036*weight);
         elbow.rotation.set(mix(-.327-.148*(leading?1:0)-.19*walk-.127*sign*s-.058*breath-.15*check+.164*reachBack+.062*free-.068*settle+.11*s*(wheel-trail)-
-          (leading?.35:runner?.47:heavy?.24:.56)*alert-.19*hurt+(leading?.35:.18)*pulse-.26*approach,
-          -.29-.18*sign*s,land),s*(.075+.19*alert),-s*(.063+(leading?.191:.16)*alert+.064*walk+.061*sway+.18*approach*(brace?1:0)));
-        palm.rotation.set(.052*breath+.12*alert-.113*s*h.wristBeat,-s*.182+check*(leading?.43:0),s*(.037+.091*alert));
+          (leading?.35:runner?.47:heavy?.24:.56)*alert-.19*hurt+(leading?.35:.18)*h.cuff-.26*approach,
+          -.041+.102*s*spill,lag),s*(.075+.19*alert),-s*(.063+(leading?.191:.16)*alert+.064*walk+.061*sway+.18*approach*(brace?1:0)));
+        palm.rotation.set(.052*breath+.12*alert-.113*s*h.wristBeat-.14*(h.cuff-h.shoulder)-.18*lag,-s*.182+check*(leading?.43:0),s*(.037+.091*alert+.26*lag));
       }
       patch(h.floor,0,0,-land*.095,.89+land*.44,1.09+land*1.61,.146+.62*land+.058*kneel,sx,sz);
       const glow=h.lamp.color;

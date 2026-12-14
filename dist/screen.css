@@ -282,3 +282,15 @@
  background:var(--tick) center top/2px 6px no-repeat,var(--tick) center bottom/2px 6px no-repeat,
  var(--tick) left center/6px 2px no-repeat,var(--tick) right center/6px 2px no-repeat}
 #reticle::after{background:radial-gradient(circle at center,currentColor 1.3px,transparent 1.55px)}
+
+/* Minimal Bodycam: quiet until information matters. Touch, pause, focus,
+   prompts, captions, recording status and damage always remain available. */
+.captureUiOption{width:100%;min-height:48px;background:#0e171d;color:#efdfc4;border:1px solid var(--line)}
+.captureUiOption:disabled{opacity:.5;cursor:default}
+.captureUiOption[aria-pressed="true"]{border-color:#e7cda9;color:#fff4dc}
+.capture-minimal #task{background:#0a131b98;box-shadow:none}
+.capture-minimal #task.settled{opacity:.42}
+.capture-minimal #phase,.capture-minimal #bearing{display:none}
+.capture-minimal #vitals:not(.critical):not(:has(#rounds.resetting)){visibility:hidden}
+.capture-minimal #reticle:not(.hit)::before{opacity:0}
+.capture-minimal #reticle:not(.hit)::after{opacity:calc(.76 * var(--focus-blend,0))}

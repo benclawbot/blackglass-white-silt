@@ -1,6 +1,7 @@
 // WHITE SILT • The outer works. Layout coordinates are shared with navigation;
 // no centerline bounds, invisible dividers or random obstacles in the streets.
 // Original geometry and signage. Bundled surface resources: assets/terrain/CREDITS.md.
+import { dressing } from './ground-dressing.js';
 import { visibleContact } from './visible_contact.js';
 
 const CELL=3.4, HALF=CELL/2, TAU=Math.PI*2;
@@ -177,7 +178,11 @@ function wallStyle(theme){
   }
 }
 
-function fieldMap(T,rows,height,theme){
+function fieldMap(T,rows,height,theme,{cx,cz,w:span,h:depth}){
+  const inside=interior(theme);
+  const nearest=(u,pitch)=>u-pitch*Math.round(u/pitch);
+  const pool=(u,v,spread)=>Math.exp(-(u*u+v*v)*spread);
+  const cover=(u,r)=>clamp(1-Math.abs(u)/r);
   // R: soft contact and bounced light. G: occlusion toward the directional
   // source, projected from actual roof heights. B: how close the snow bank
   // lies to a structure. Sampled once per floor pixel, never per frame on CPU.
@@ -194,9 +199,24 @@ function fieldMap(T,rows,height,theme){
       }
     }
     d=Math.sqrt(d)*CELL;
-    for(let i=1;i<=17;i++){
+    if(!inside)for(let i=1;i<=17;i++){
       const roof=at(col-i*.102,row+i*.13);
       if(roof>0)shade=Math.max(shade,clamp((roof-i*.44+.5)*1.1));
+    }
+    const X=cx+col*CELL-span/2,Z=cz+depth/2-row*CELL;
+    // The roof members in span() project onto the same field as the walls.
+    // Bake the penumbra here so a mobile floor still reads one RGBA sample.
+    if(theme==='glass'){
+      const beam=nearest(X-cx-6.2*10.2/13,6.8);
+      const rail=nearest(X-cx-7.42*10.2/13-1.7,3.4);
+      const crossing=nearest(Z-cz-6.2,5.1);
+      shade=Math.max(shade,.85*cover(beam,.54),.67*cover(rail,.41),.8*cover(crossing,.58));
+    }
+    if(theme==='freight'){
+      for(let i=0;i<3;i++){
+        const off=X-11.6-i*17-12*10.2/13;
+        shade=Math.max(shade,.92*cover(Math.abs(off)-1,1.06));
+      }
     }
     bytes[k]=255*(1-.78*Math.exp(-d*3.5)-.18*Math.exp(-d*.64));
     bytes[k+1]=255*shade;
@@ -205,9 +225,15 @@ function fieldMap(T,rows,height,theme){
     // this channel paints their soft pool without an extra light or draw call.
     const u=col-c-.5,v=row-r-.5;
     let practical=0;
-    if(theme==='pumps') practical=Math.exp(-v*v*17)*(.33+.67*Math.exp(-u*u*7));
-    if(theme==='archive') practical=Math.exp(-(u*u+v*v)*11)*(r%2===0&&c%2===0?1:.18);
-    if(theme==='lift') practical=Math.exp(-u*u*28)*(.23+.77*Math.exp(-v*v*8));
+    if(theme==='pumps') practical=pool(0,nearest(Z-6,6.8),.39);
+    if(theme==='archive'){
+      // Only actual suspended lamps over open cells throw pools. Keep the
+      // corners in warm shadow; a checkerboard of fake lamps looked tiled.
+      const a=2*Math.round((col-.5)/2),b=2*Math.round((row-.5)/2);
+      if(passable(rows[b]?.[a]))practical=pool(col-a-.5,row-b-.5,2.41);
+    }
+    if(theme==='lift') practical=Math.max(.76*pool(nearest(X-cx,6.8),0,.41),
+      pool(nearest(X,13.6),nearest(Z-6,13.6)*.77,.36));
     if(theme==='kilns') practical=Math.exp(-d*.69)*(.62+.38*Math.cos((col+row)*3.3));
     if(theme==='glass') practical=Math.exp(-u*u*47)*Math.exp(-v*v*3);
     bytes[k+3]=255*clamp(practical);
@@ -248,6 +274,11 @@ function makeFloor(T,ground,size,palette,maps){
         diffuseColor.rgb=mix(mud*(1.-.44*puddle),crust,ice);
         diffuseColor.rgb*=.80+.43*grain.g;
         ${groundStyle(maps.theme)}
+        // Damp scouring follows the actual wall footprint; rough fines at
+        // the edge break up the otherwise mirror-smooth tile and wet plate.
+        float scuff=smoothstep(.38,.91,lightField.b+.33*grain.g+.32*bed.r-.17*frost.g);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.08,.066,.052)*(.5+grain.r),.52*scuff);
+        puddle*=1.-.73*scuff;
         ${maps.theme!=='relay'?`
           // Irregular wear crosses tile boundaries and interrupts repetition.
           float track=abs(fract((yardPos.x+yardPos.y*.073)/6.8)-.5);
@@ -262,9 +293,9 @@ function makeFloor(T,ground,size,palette,maps){
         float glint=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
         outgoingLight+=vec3(.20,.26,.32)*puddle*glint;
         ${maps.theme==='kilns'?'outgoingLight+=vec3(.42,.053,.006)*pow(lightField.b,.62)*grain.g;':''}
-        ${maps.theme==='archive'?'outgoingLight*=.44+.88*max(0.,cos((yardPos.y-6.)*.924)*cos(yardPos.x*.924));':''}
+        ${interior(maps.theme)?'outgoingLight*=.30+1.02*lightField.a;':''}
         ${maps.theme==='pumps'?'outgoingLight+=vec3(.012,.08,.105)*streak*(.23+frost.g);':''}
-        outgoingLight*=mix(vec3(1.),vec3(.49,.55,.69),lightField.g)*lightField.r;
+        outgoingLight*=mix(vec3(1.),vec3(.34,.42,.56),lightField.g);
         ${({
           pumps:'outgoingLight+=lightField.a*vec3(.058,.225,.27)*(.22+.78*glint);',
           kilns:'outgoingLight+=lightField.a*vec3(.22,.052,.01)*(.50+.5*grain.g);',
@@ -272,6 +303,7 @@ function makeFloor(T,ground,size,palette,maps){
           archive:'outgoingLight+=lightField.a*vec3(.32,.18,.071)*(.30+.70*grain.r);',
           lift:'outgoingLight+=lightField.a*vec3(.25,.103,.02)*(.31+.69*grain.r);'
         })[maps.theme]||''}
+        outgoingLight*=lightField.r;
         #include <opaque_fragment>
       `);
   };
@@ -283,20 +315,25 @@ function makeFloor(T,ground,size,palette,maps){
 function weathered(T,maps,metal){
   const mat=new T.MeshStandardMaterial({map:maps.wall,normalMap:maps.relief,
     normalScale:new T.Vector2(metal?.17:.57,metal?.17:.57),roughness:metal?.42:.86,metalness:metal?.31:0});
-  mat.customProgramCacheKey=()=>metal?'yard-enamel-v2':'yard-surface-'+maps.theme;
+  mat.customProgramCacheKey=()=>(metal?'yard-enamel-':'yard-surface-')+maps.theme;
   mat.onBeforeCompile=s=>{
     s.uniforms.chips={value:maps.grit};
     s.uniforms.paint={value:metal?1:0};
-    s.vertexShader='varying vec3 face; varying float upFace;\n'+s.vertexShader
+    s.uniforms.floorLight={value:maps.field};
+    s.uniforms.worldUV={value:maps.worldUV};
+    s.vertexShader='uniform sampler2D floorLight; uniform vec4 worldUV; varying vec2 spill; varying vec3 face; varying float upFace;\n'+s.vertexShader
       .replace('#include <uv_vertex>',`#include <uv_vertex>
         face=(instanceMatrix*vec4(position,1.)).xyz;
         vec3 N=normalize(mat3(instanceMatrix)*normal);
         upFace=N.y;
+        // One vertex fetch, not another full-screen material sample. Move
+        // outward to avoid sampling a wall's own dark footprint.
+        spill=texture2D(floorLight,(face.xz+.79*N.xz)*worldUV.xy+worldUV.zw).ga;
         vec2 panel=abs(N.x)>.68?face.zy:(abs(N.z)>.68?face.xy:face.xz);
         vMapUv=panel*vec2(.30,.28);
         vNormalMapUv=vMapUv;
       `);
-    s.fragmentShader='varying vec3 face; varying float upFace; uniform sampler2D chips;uniform float paint;\n'+s.fragmentShader
+    s.fragmentShader='varying vec2 spill; varying vec3 face; varying float upFace; uniform sampler2D chips;uniform float paint;\n'+s.fragmentShader
       .replace('#include <color_fragment>',`
         vec3 scale=texture2D(chips,vMapUv*vec2(1.7,.52)).rgb;
         vec3 concrete=diffuseColor.rgb;
@@ -309,7 +346,9 @@ function weathered(T,maps,metal){
           diffuseColor.rgb*=.96-.16*scale.r-.22*runoff*(1.-abs(upFace));
         `:''}
         float humid=1.-smoothstep(.06,.79,face.y-.26*scale.r);
-        diffuseColor.rgb*=1.-.47*humid-.24*grit;
+        float tide=1.-smoothstep(.055,.24,abs(face.y-.29-.11*scale.r-.08*concrete.g));
+        diffuseColor.rgb*=1.-.53*humid-.24*grit;
+        diffuseColor.rgb+=vec3(.088,.076,.054)*tide*scale.b*(1.-abs(upFace));
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.18,.088,.044),grit*paint*.38);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.38,.43,.52),smoothstep(.72,.99,upFace)*(.17+.67*scale.b)*${Number(maps.theme==='relay'||maps.theme==='beacon'||maps.theme==='reservoir').toFixed(1)});
       `)
@@ -317,7 +356,8 @@ function weathered(T,maps,metal){
         outgoingLight+=vec3(.003,.006,.012)*(.9+.4*scale.b);
         ${maps.theme==='kilns'?`outgoingLight+=vec3(.28,.038,.003)*max(0.,1.-abs(face.y-1.14)*.89)*(.15+.74*scale.r);`:''}
         ${maps.theme==='lift'?`outgoingLight+=vec3(.19,.053,.012)*smoothstep(.83,.96,abs(cos((face.x-1.)*.4619)))*smoothstep(1.4,3.,face.y);`:''}
-        ${maps.theme==='archive'?`outgoingLight*=.57+.94*(.5+.5*cos((face.z+face.x-6.)*.924));`:''}
+        ${interior(maps.theme)?'outgoingLight*=.48+1.04*spill.y;':
+          'outgoingLight*=mix(vec3(1.),vec3(.47,.54,.68),spill.x*(1.-smoothstep(.18,3.4,face.y)));'}
         outgoingLight*=mix(.39,1.14,smoothstep(-.28,2.5,face.y));
         #include <opaque_fragment>
       `);
@@ -992,12 +1032,25 @@ export function buildCampaignWorld(T,scene,plan,manager){
     pine:['relay','glass'].includes(theme)&&tex('spruce',true,true),
     weed:['turbine','glass'].includes(theme)&&tex('bracken',true,true),
     horizon:theme!=='relay'&&!interior(theme)&&horizonProfile(T,theme),
-    field:fieldMap(T,rows,roofHeights,theme)
+    field:fieldMap(T,rows,roofHeights,theme,size),
+    worldUV:new T.Vector4(1/w,-1/h,-left/w,south/h)
   };
   if(!interior(theme))root.add(makeSky(T,maps,air));
   root.add(makeFloor(T,ground,size,palette,maps));
   const work=workshops(T,root,theme,palette,maps),clumps=[],forest=[];
   work.span(size,cells);
+  const {width:fw,height:fh,data}=maps.field.image;
+  function stamp(x,z,u,v,power,angle){
+    if(angle)[u,v]=[v,u];
+    const a=(x-left)*fw/w-.5,b=(south-z)*fh/h-.5;
+    u*=fw/w;v*=fh/h;
+    for(let j=Math.max(0,Math.ceil(b-v));j<=Math.min(fh-1,b+v);j++)
+      for(let i=Math.max(0,Math.ceil(a-u));i<=Math.min(fw-1,a+u);i++){
+        const val=clamp(1-((i-a)/u)**2-((j-b)/v)**2);
+        data[(j*fw+i)*4]*=1-power*val*val;
+      }
+  }
+  const traces=dressing(T,root,theme,ground,stamp);
   const silhouettes={relay:.06,kilns:.21,freight:.51,turbine:.074,reservoir:.85,lift:.19,beacon:.084};
   const cargo=[0xb22e1f,0xc99938,0x31567a,0x992c1c,0x345f70,0x748287];
   for(let r=0;r<rows.length;r++)for(let c=0;c<rows[r].length;c++){
@@ -1019,6 +1072,11 @@ export function buildCampaignWorld(T,scene,plan,manager){
       const variation=(Math.floor(random()*5)+c+r*3)%5;
       work.frontage(x,z,dx,dz,top,variation,clumps);
       const spawnFront=Math.abs(x)<=CELL&&z>=6-CELL*2&&z<=6+CELL&&dz===1;
+      const key=(r*rows[0].length+c)*4+directions.findIndex(([a,b])=>a===dx&&b===dz);
+      const near=Math.abs(x)<=CELL*2&&z<6&&z>=6-CELL*5;
+      if((near&&dz===1&&c%2===s.col%2)||(near&&dx!==0&&variation<2)||((key*97+7)%11<2)){
+        traces.cluster(x+dx*HALF,z+dz*HALF,dx,dz,key);
+      }
       if(theme!=='relay'&&(spawnFront||((r*7+c*11+dx-dz)%13+13)%13===0)){
         work.exhibit(x,z,dx,dz,top);
       }
@@ -1027,6 +1085,7 @@ export function buildCampaignWorld(T,scene,plan,manager){
        (r===s.row&&faces.some(([dx])=>dx!==0));
     if(silhouettes[theme]&&(signature||random()<silhouettes[theme]))work.roof(x,z,top,random());
   }
+  traces.build();
   winterEdges(T,root,maps,random,size,clumps,forest);
   const signs=stations.map(cell=>station(T,root,work,plan,cell,ground));
   work.build();

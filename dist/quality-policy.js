@@ -45,7 +45,7 @@ export function createGraphicsControls({get, host, doc, mobile, budget, resize})
   const meter=frameMeter();
   const panel=get('visuals'), select=get('quality'), toggle=get('statsToggle');
   const brightness=get('exposure'), output=get('frameStats'), status=get('renderStatus');
-  let renderer, cinema, post, baseExposure, applied, lastPressure, edges=false;
+  let renderer, cinema, post, baseExposure, applied, lastPressure, edges=false, touchLens=false;
 
   function save() {
     try {host.localStorage.setItem(STORAGE_KEY,JSON.stringify(prefs)); sessionOnly=false;}
@@ -113,7 +113,7 @@ export function createGraphicsControls({get, host, doc, mobile, budget, resize})
     const {width,height}=renderer.domElement;
     const triangles=renderer.info?.render?.triangles;
     output.textContent=fps.toFixed(1)+' FPS · '+(1000/fps).toFixed(1)+' ms · '+width+'×'+height+
-      '\n'+(calls??'—')+' calls · '+(triangles??'—')+' tris · GPU mem n/a'+(edges?' · AA':'');
+      '\n'+(calls??'—')+' calls · '+(triangles??'—')+' tris · GPU mem n/a'+(touchLens?' · LENS':edges?' · AA':'');
   }
   budget.setPreset(prefs.preset);
   select.value=prefs.preset;
@@ -140,8 +140,10 @@ export function createGraphicsControls({get, host, doc, mobile, budget, resize})
   function setEdges(active){
     if(edges!==active){edges=active;refresh()}
   }
+  // Reflect the pass that actually ran, not the requested preset.
+  function setLens(active){ touchLens=mobile&&active===true; }
   function pressure(){
     if(renderer && (budget.pressured?.()===true)!==lastPressure)apply();
   }
-  return {start,refresh,beginFrame,endFrame,resetMeter,pressure,setEdges};
+  return {start,refresh,beginFrame,endFrame,resetMeter,pressure,setEdges,setLens};
 }
