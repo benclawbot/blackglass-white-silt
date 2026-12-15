@@ -331,3 +331,68 @@ test('translated and rotated mobile cameras retain every in-frustum front face o
    assert.equal(next,actual.length);
  }
 });
+
+test('Wash: only intact axis-aligned masonry in a mixed draw may occlude detail',()=>{
+  const {scene,world,camera,frame}=setup();
+  world.rotation.y=0;world.position.set(0,0,0);world.name='White Silt / the wash';
+  camera.position.set(0,1.5,0);camera.aspect=1.9;
+  const slab=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshStandardMaterial(),3);
+  slab.name='Wash / fixed masonry';
+  slab.setMatrixAt(0,new T.Matrix4().makeRotationY(.42).scale(new T.Vector3(1.1,3,.5)).setPosition(-2.5,1.5,-5));
+  slab.setMatrixAt(1,new T.Matrix4().makeScale(1.5,3.5,.45).setPosition(0,1.5,-5));
+  slab.setMatrixAt(2,new T.Matrix4().makeScale(1.5,3,.1).setPosition(2.5,1.5,-5));
+  const parts=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshStandardMaterial(),40);
+  for(let i=0;i<parts.count;i++){
+    parts.setMatrixAt(i,new T.Matrix4().makeScale(.1,.1,.1).setPosition([-5,0,5,0][i%4],1.5,i%4===3?-2:-10));
+    parts.setColorAt(i,new T.Color(i/40,0,0));
+  }
+  world.add(slab,parts);
+  const original=parts.instanceMatrix.array.slice();
+  installMobileVisibility(T,scene,camera);
+  function check(){
+    frame();assert.equal(slab.count,3);assert.equal(parts.count,30);
+    let n=0;
+    for(let i=0;i<40;i++)if(i%4!==1){
+      assert.equal(Math.round(parts.instanceColor.getX(n)*40),i);
+      assert.deepEqual(parts.instanceMatrix.array.slice(n*16,n*16+16),original.slice(i*16,i*16+16));
+      n++;
+    }
+  }
+  check();
+  slab.visible=false;frame();assert.equal(parts.count,40);
+  slab.visible=true;check();
+  slab.material.depthWrite=false;frame();assert.equal(parts.count,40);
+  slab.material.depthWrite=true;check();
+  camera.near=5.1;frame();assert.equal(parts.count,30); // foreground disappears, detail behind clipped wall returns
+  assert.equal(Math.round(parts.instanceColor.getX(1)*40),1);
+  camera.near=.05;check();
+  frame(camera,null,true);assert.deepEqual(parts.instanceMatrix.array,original);
+});
+
+test('Wash opening actually uses opaque masonry, retaining all original instances for non-game views',async()=>{
+  const {buildWorld}=await import('../dist/world.js');
+  const scene=new T.Scene(),camera=new T.PerspectiveCamera(66,390/766,.04,160);
+  const saved=globalThis.document;
+  let world;
+  try{
+    globalThis.document={createElement:()=>({getContext:()=>({createRadialGradient:()=>({addColorStop(){}}),fillRect(){}})})};
+    world=buildWorld({...T,TextureLoader:class {load(){return new T.Texture()}}},scene);
+  }finally{
+    if(saved===undefined)delete globalThis.document;else globalThis.document=saved;
+  }
+  const walls=scene.getObjectByName('Wash / fixed masonry');
+  assert.ok(walls?.isInstancedMesh);
+  camera.position.set(0,world.ground(0,6)+1.54,6);camera.updateMatrixWorld();
+  const counts=()=>{
+    let count=0;
+    scene.traverse(m=>{if(m.isInstancedMesh)count+=m.count});
+    return count;
+  };
+  const all=counts();
+  installMobileVisibility(T,scene,camera);
+  scene.onBeforeRender({},scene,camera,null);const visible=counts();
+  walls.material.depthWrite=false;
+  scene.onBeforeRender({},scene,camera,null);const inFrustum=counts();
+  assert.ok(visible<inFrustum&&inFrustum<all);
+  scene.onBeforeRender({},scene,camera,{});assert.equal(counts(),all);
+});

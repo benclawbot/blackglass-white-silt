@@ -101,7 +101,7 @@ function previewChapter(){
  const record=best[entry?.id||'field'];
  if(record)badge.push('Best '+routeClock(record));
  if(sessionOnly)badge.push('This session only');
- text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V31');
+ text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V32');
  const named=different||!!entry;
  const [firstLine,...rest]=named?info.name.toUpperCase().split(' '):['WHITE','SILT'];
  text('headline',firstLine);text('headlineTail',rest.join(' '));
@@ -134,7 +134,9 @@ function showPanel(){
 // Expand the paused paper sheet in place. Its canvas and timings are
 // still the snapshot made on pause/finish, never a live tracking view.
 function surveyMode(open,focus=true){
- if(open&&(end.hidden||$('routeSheet').hidden||document.hidden))return;
+ // A browser may complete graphics restoration while its tab is hidden.
+ // Rebuild that saved view; only fresh user activations need a visible tab.
+ if(open&&(end.hidden||$('routeSheet').hidden||(focus&&document.hidden)))return;
  inspecting=open;
  end.classList.toggle('inspecting',open);
  end.setAttribute('aria-label',open?'Route survey':'Mission menu');
@@ -348,7 +350,8 @@ $('optionsToggle').addEventListener('click',()=>{
 });
 motionPref.addEventListener?.('change',event=>{
  quiet=event.matches;rig.reset();syncPresentation();
- if(quiet){gait=lean=followYaw=followPitch=0;lens?.reset()}
+ fx?.setQuiet?.(quiet);staticSlate=null;
+ if(quiet){gait=lean=followYaw=followPitch=0;worldFlashUntil=-1;lensDamage=0;lens?.reset()}
 });
 syncPresentation();syncFocus();
 const renderBudget = createRenderBudget();
@@ -406,26 +409,61 @@ function lockLook(event){
 }
 // Keep location and mission blockers legible when the navigation line settles.
 // The actual mission timer and inputs are never driven by UI transitions.
-let shownObjective='', announcedAt=0, shownPhase=-1, shownHealth=-1;
+let shownObjective='', announcedAt=0, shownPhase=-1, shownStation='', shownHealth=-1;
 // One line in memory for the current section only. Never replay a stale
 // call on the live region or attach position/history to local records.
 let recentCall='',callSection=-1;
+// A sector is not a linear sequence of numbered stations. A delivery
+// can revisit 03 on step four, and a free-order route may start at 02.
+function objectiveCopy(s){
+ if(s.action==='pickup'||s.action==='unload'){
+  const task=s.carrying?'Deliver '+s.carrying.toLowerCase():s.objective;
+  return task+(s.phase<2?' · 1/2':' · 2/2');
+ }
+ return s.objective;
+}
+// The visible numbers keep full precision. During continuous readings
+// or alignment, announce the state, not dozens of percentages per second.
+let readingLive=false,turnLive=false,lastNotice='';
+function stationSpeech(s){
+ const turning=s.action==='align'&&Number.isFinite(s.alignment);
+ const reading=turning||s.action==='still'&&s.objective.startsWith('Settling');
+ if(reading!==readingLive){
+  readingLive=reading;
+  $('objective').setAttribute('aria-live',reading?'off':'polite');
+ }
+ if(turning!==turnLive){
+  turnLive=turning;
+  $('radio').setAttribute('aria-live',turning?'off':'polite');
+ }
+ const notice=turning?(Math.abs(s.alignment)<.22?'Reflection aligned. Stay still.':
+  s.alignment>0?'Drag left to align.':'Drag right to align.'):reading?'Reading in progress. Stay still.':'';
+ if(notice!==lastNotice){lastNotice=notice;text('stationSpeech',notice)}
+}
 function updateReadout(s, direction, impact, rounds, resetting){
- if(shownPhase!==s.phase){
-  shownPhase=s.phase;
-  text('phase','0'+(s.phase+1));
+ const station=s.stationId||'';
+ const changed=shownPhase!==s.phase||shownStation!==station;
+ const objective=objectiveCopy(s);
+ stationSpeech(s);
+ if(changed){
+  shownPhase=s.phase;shownStation=station;
+  text('phase',station==='X'?'X':'0'+(station||s.phase+1));
   $('phase').style?.setProperty?.('--legs',s.phaseCount??3);
   $('phase').style?.setProperty?.('--leg-progress',100*(s.phase+1)/(s.phaseCount??3)+'%');
-  $('phase').setAttribute('aria-label','Section '+(s.phase+1)+' of '+(s.phaseCount??3));
+  const target=station==='X'?'Marker X. ':station?'Station '+station+'. ':'';
+  $('phase').setAttribute('aria-label',target+'Section '+(s.phase+1)+' of '+(s.phaseCount??3));
  }
- if(shownObjective!==s.objective || s.elapsed<announcedAt){
-  shownObjective=s.objective;
+ if(changed||shownObjective!==objective||s.elapsed<announcedAt){
+  shownObjective=objective;
   announcedAt=s.elapsed;
-  text('objective',s.objective);
+  text('objective',objective);
  }
  const urgent=!!s.prompt || s.stage==='charge' || s.objective.includes(' · ');
  $('task').classList.toggle('settled',!urgent && s.elapsed-announcedAt>=4);
- text('bearing',direction);
+ // An action is already available at a station's edge. Do not tell
+ // someone to walk another metre when the task requires holding still.
+ const arrived=!!station&&!Number.isFinite(s.alignment)&&(s.prompt||s.action==='still'&&s.objective.startsWith('Settling'));
+ text('bearing',arrived?'HERE':direction);
  if(s.caption&&s.stage!=='sector'){recentCall=s.caption;callSection=s.phase}
  text('radio',s.caption||'');
  text('impact',impact);
@@ -526,7 +564,7 @@ function slate(next){
  if(win)refreshEnding();
  else{
   $('campaignNext').hidden=true;
-  text('runDetail','Section '+(c.phase+1)+' / '+(c.phaseCount??3)+' · '+c.objective);
+  text('runDetail','Section '+(c.phase+1)+' / '+(c.phaseCount??3)+' · '+objectiveCopy(c));
  }
  $('runDetail').hidden=false;
  text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':retryCopy(chapter,c).action);
@@ -655,7 +693,7 @@ function captureLight(dt){
 }
 function draw(dt,ts,elapsed){
  if(mode!=='play')graphics.setLens?.(false);
- sceneWorld.update?.(dt,time,mission.state);
+ sceneWorld.update?.(dt,time,mission.state,quiet);
  setpiece.update(dt,time,mission.state);
  cinema.update(dt,time,player,mission.state,quiet);
  if(mode==='title'){camera.position.set(-.45,sceneWorld.ground(-.45,6)+1.67,6);camera.rotation.set(.012,chapter?(mission.state.spawn.previewHeading??mission.state.spawn.heading??0):-.068,0,'YXZ')}
@@ -948,6 +986,7 @@ window.addEventListener('storage',event=>{
 window.addEventListener('resize',queueResize);
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)interrupt();
+ else if(inspecting&&document.activeElement!==$('mapClose'))$('mapClose').focus?.();
  staticSlate=null;renderBudget.reset();capturePressure.rebase();edgeBudget?.reset();
 });
 $('start').addEventListener('click',event=>{
@@ -1081,7 +1120,7 @@ try{
   if(!mobileEdges)edgeBudget=null;
  }
  sceneWorld=chapter?buildCampaignWorld(T,scene,chapter,startup.manager):buildWorld(T,scene,renderer,startup.manager);
- fx=createEffects(T,scene,sceneWorld,{quiet,mobile,light:fxLight});
+ fx=createEffects(T,scene,sceneWorld,{quiet,mobile,light:fxLight,sector:chapter?.theme});
  cast=createCast(T,scene);
  mission=chapter?createCampaignMission(chapter):createMission(sceneWorld.open);
  mission.restart(false);

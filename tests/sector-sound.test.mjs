@@ -295,3 +295,73 @@ test('long shifts still receive on-time local signals and retain all three loop 
   }
   sound.dispose();
 });
+
+test('timed windows gently clear the loudest beds, leave direct sound alone and cancel on pause',()=>{
+  for(const mic of [0,1]){
+    const amounts={};
+    for(const id of ['turbine','kilns','lift']){
+      const {at,sound,beds,cues,ctx}=fixture(id);
+      sound.setBodycam(mic);
+      if(id==='turbine')at('1',1.625);
+      if(id==='kilns')at('1',1.38,true);
+      if(id==='lift'){at('1',1,true);at('1',39.98)}
+      const original=beds(),bus=original[0].out.out.out.out.gain,events=[];
+      bus.setTargetAtTime=(v,t,k)=>events.push({v,t,k});
+      bus.cancelScheduledValues=t=>{while(events.at(-1)?.t>=t)events.pop()};
+      at('1',.04,id==='kilns');
+      const tones=cues(.212);assert.equal(tones.length,1);
+      const source=tones[0];
+      assert.equal(source.time,ctx.currentTime);
+      assert.equal(source.out.gain.value,id==='lift'?.155:.159);
+      assert.equal(events.length,2);
+      const [soft,restore]=events;
+      assert(soft.v>=.37&&soft.v<1&&soft.k>0&&soft.k<.02);
+      assert.equal(soft.t,source.time);
+      assert.equal(restore.v,1);assert(restore.k>.08);
+      const end=(restore.t-soft.t)*source.playbackRate.value;
+      assert(end>.1&&end<.2);
+      amounts[id]=soft.v;
+      if(id==='turbine'){
+        at('1',.85);at('1',1.65);
+        assert.equal(cues(.212).length,2);
+        assert.equal(events.length,4);
+      }
+      assert.deepEqual(beds(),original);
+      sound.setBodycam(0);sound.stop('pause');
+      assert(events.every(ev=>ev.t<=ctx.currentTime));
+      assert.equal(events.at(-1).v,1);
+      ctx.currentTime+=75;sound.start();at('1',.01);
+      assert.equal(cues(.212).length,id==='turbine'?2:1);
+      sound.dispose();
+    }
+    assert(amounts.turbine<amounts.kilns&&amounts.kilns<amounts.lift);
+  }
+});
+
+test('air accents and centred replies stay at their machine after the HUD selects another room',()=>{
+  for(const mono of [false,true]){
+    const {sound,at,tick,cues,beds,s}=fixture('pumps',{mono});
+    at('1',.1);
+    const pump={...s.station,heading:0};
+    at('1',.9,true);
+    assert.equal(s.stationId,'2');
+    const receipt=cues(.89)[0],gain=receipt.out.gain.value;
+    if(!mono)assert.equal(receipt.out.out.pan.value,0);
+    tick({...pump,x:pump.x+1.1});
+    if(!mono)assert(receipt.out.out.pan.value<-.8);
+    assert(receipt.out.gain.value<gain);
+    for(let i=0;i<13;i++)at('1',.25);
+    const drips=cues(.8);
+    assert.equal(drips.length,1);
+    const drip=drips[0],volume=drip.out.gain.value;
+    if(!mono)assert.equal(drip.out.out.pan.value,0);
+    tick({...pump,x:pump.x-1.1});
+    assert(drip.out.gain.value<volume);
+    if(!mono){
+      assert(drip.out.out.pan.value>.8);
+      assert(beds()[2].out.out.out.pan.value>.6);
+    }
+    assert.equal(beds().length,3);
+    sound.dispose();
+  }
+});

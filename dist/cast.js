@@ -977,7 +977,7 @@ export function createCast(T,scene){
   // portrait for the dark-blue suit without an extra texture or material.
   function fitFace(shader,expression){
     shader.uniforms.expression={value:expression};
-    shader.fragmentShader='uniform vec3 expression;\n'+shader.fragmentShader
+    shader.fragmentShader='uniform vec4 expression;\n'+shader.fragmentShader
       .replace('#include <map_fragment>',`
         bool lens=vMapUv.x>1.;
         vec2 eye=vec2(0.),faceUV=vMapUv;
@@ -1009,7 +1009,7 @@ export function createCast(T,scene){
           float shut=clamp(expression.x+.105*expression.z,0.,1.);
           float lid=mix(brow,rim-.002,shut);
           float opening=zone*smoothstep(brow-.004,brow+.009,eye.y)*(1.-smoothstep(rim-.008,rim+.001,eye.y));
-          vec2 uv=faceUV-vec2(expression.y*opening,0.);
+          vec2 uv=faceUV-expression.yw*opening;
           uv.y+=.006*zone*expression.z*(1.-smoothstep(-.042,-.02,eye.y))*smoothstep(-.115,-.066,eye.y);
           vec3 albedo=texture2D(map,uv).rgb;
           if(shut>.002){
@@ -1036,7 +1036,7 @@ export function createCast(T,scene){
           }
           wetEye=opening*(1.-shut)*smoothstep(lid-.003,lid+.002,eye.y);
           lidSheen=detail*(1.-smoothstep(.001,.008,abs(eye.y-rim-.003)))*(.78-.4*shut);
-          eye.x-=expression.y;
+          eye-=expression.yw;
           float iris=length(eye*vec2(.94,1.));
           float pupil=1.-smoothstep(.013,.018,iris);
           float limbus=1.-smoothstep(.002,.007,abs(iris-.042));
@@ -1139,7 +1139,7 @@ export function createCast(T,scene){
     const cut=kind==='guard'&&phase<Math.PI?'storm':kind;
     if(!stock.has(cut))stock.set(cut,shape(T,r,cut));
     const lamp=new T.MeshBasicMaterial({color:0xffd07f,toneMapped:false});
-    const expression=new T.Vector3();
+    const expression=new T.Vector4(0,0,0,0);
     const body=new T.SkinnedMesh(stock.get(cut),[lots[seed%lots.length],rubber,face(expression),lamp]);
     body.name='Silt / '+kind;body.userData.id=a.id;body.userData.footstep=0;body.add(r.all[0]);
     body.bind(new T.Skeleton(r.all));
@@ -1213,7 +1213,7 @@ export function createCast(T,scene){
       h.feet=[{s:-1},{s:1}];
       h.wait=0;h.air=null;h.support=0;h.beat=0;
       h.strikeAge=1;h.strikeLoad=0;
-      h.stopAge=2;h.stopReady=false;h.stopSide=h.sign;h.lastStep=0;h.restBlend=0;
+      h.stopAge=2;h.stopReady=false;h.stopSide=h.sign;h.lastStep=0;h.restBlend=h.sleeveLag=h.busy=h.chin=h.intent=0;
       h.chestBeat=h.armBeat=h.wristBeat=h.roll=h.cruiseX=h.cruiseZ=0;
       for(const f of h.feet){
         f.x=a.x+f.s*(tx*width+tz*stagger);f.z=a.z+f.s*(tx*stagger-tz*width);
@@ -1467,18 +1467,32 @@ export function createCast(T,scene){
       // Only cycle through small jobs while actually at rest. Each person
       // has a separate clock; motion interrupts at the current blend rather
       // than cutting directly to a fresh pose on the first moving frame.
-      const quiet=(1-fall(speedNow,.035,.22))*(1-fall(Math.abs(h.spin),.19,1.32))
+      // Don't start a new rest cue halfway through a separate reaction.
+      h.busy=impact>.045?1.17:Math.max(0,h.busy-dt);
+      const quiet=(1-fall(h.busy,0,.26))*(1-fall(speedNow,.035,.22))*(1-fall(Math.abs(h.spin),.19,1.32))
         *fall(h.stopAge,1.03,1.49)*wake*(1-approach);
+      const previous=h.restBlend;
       h.restBlend=mix(h.restBlend,quiet,1-Math.exp(-dt*(quiet<h.restBlend?9.5:4.1)));
       const clock=(time+2.14*h.phase)/(4.52+.67*Math.sin(h.phase));
       const phase=clock-Math.floor(clock),job=(Math.floor(clock)%3+3)%3;
-      const idle=h.restBlend*(1-falling)*(1-shrug);
+      // On release, drain the held pose through the shoulder before
+      // dropping the wrist. A direct exponential release starts at its
+      // highest speed, visibly snapping a raised sleeve out of the way.
+      h.sleeveLag=mix(h.sleeveLag,.5*(previous+h.restBlend),1-Math.exp(-dt*17));
+      const idle=h.sleeveLag*(1-falling)*(1-shrug);
       const easeIn=idle*fall(phase,.068,.224)*(1-fall(phase,.413,.641));
       const hands=idle*fall(phase,.12,.27)*(1-fall(phase,.428,.61));
       // Read the cuff, settle onto one leg, then bring the gloves together
       // for warmth. The chest moves first; hands follow, then release.
       const check=job===0?hands:0,restSide=job===1?h.habit*easeIn:0;
       const warm=job===2?hands:0,stoop=job===2?easeIn:0;
+      // Eyes dip as the cuff comes up. The head follows, then leaves
+      // the display just before the arm lowers. The warming gesture
+      // sweeps each glove past the other twice, not two stacked fists.
+      const study=job===0?easeIn:0;
+      const dip=job===0?idle*fall(phase,.05,.157)*(1-fall(phase,.379,.534)):0;
+      const rub=warm>.001?fall(phase,.248,.313)*(1-fall(phase,.393,.461))
+        *Math.sin((phase-.277)*TAU*10.5)*h.habit:0;
       const hurt=h.hit*(1-falling);
       const weight=(.62*Math.sin(h.phase+.5)+.27*sway)*(1-walk)*(1-land)+.68*restSide;
       const twist=(runner?-.23:heavy?.26:.085*sign+.085*Math.cos(h.phase))*(1-falling)+.17*weight;
@@ -1496,8 +1510,8 @@ export function createCast(T,scene){
         const cycle=3.35+.83*Math.sin(h.phase);
         const tick=(time+h.phase*.53)%cycle;
         const blink=fall(tick,.02,.092)*(1-fall(tick,.113,.22));
-        const look=clamp(.004*Math.sin(1.7*time+h.phase)+.035*glance+.009*check+.031*h.eyes,-.04,.04);
-        h.expression.set(Math.max(blink,fall(n,.23,.63),fall(hurt,.07,.54)),look*(1-falling),alert);
+        const look=clamp(.004*Math.sin(1.7*time+h.phase)+.035*glance+.009*dip+.031*h.eyes,-.04,.04);
+        h.expression.set(Math.max(blink,fall(n,.23,.63),fall(hurt,.07,.54)),look*(1-falling),alert,.012*dip+.008*stoop);
       }
       // Pelvis and foot targets stay in phase. A turn loads the upper body
       // differently from an equal-speed straight stride; the coat, forearms
@@ -1585,9 +1599,18 @@ export function createCast(T,scene){
       // fraction later; otherwise the head stays visibly raised at rest.
       const recline=fall(n,.66,.979);
       b.head.position.z=.038-.052*recline;
-      b.head.rotation.set(-.033+.346*check-.096*walk-.069*surge-.056*alert+.024*breath-.071*kneel-.21*hurt+.265*fold+.19*land-.71*recline-(heavy?.076:0)+.19*shrug-.059*wind+.13*gather+.146*stoop,
-        -.083*h.chestBeat+.129*check+.95*lead-chestYaw+glance-.48*land*sign-.057*shift-.81*twist-sign*.37*approach-.45*recoilSide+.12*h.stopSide*gather,
-        -.095*hurt*sign+.07*sign*land+.016*support+.022*h.roll+.68*lean-.042*shift+.023*catchStep+.17*spill*fall(n,.68,1)-.115*restSide);
+      const pitch=-.033-.096*walk-.069*surge-.056*alert+.024*breath-.071*kneel-.21*hurt+.265*fold+.19*land-.71*recline-(heavy?.076:0)+.19*shrug-.059*wind+.13*gather;
+      const yaw=-.083*h.chestBeat+.95*lead-chestYaw+glance-.48*land*sign-.057*shift-.81*twist-sign*.37*approach-.45*recoilSide+.12*h.stopSide*gather;
+      // Cuff and gloves are posed in chest space. Turn the face in
+      // that same space, even when different coats bias the shoulder
+      // in opposite directions. Retain a small amount of breath.
+      const neutral=yaw-.95*lead+chestYaw;
+      const intent=(.245+.015*sway-neutral)*study+(.021*rub-neutral)*stoop;
+      h.chin=mix(h.chin,.5*(h.intent+intent),1-Math.exp(-dt*26));
+      h.intent=intent;
+      b.head.rotation.set(mix(mix(pitch,.525+.018*breath,study),.413+.016*breath,stoop),
+        yaw+h.chin,
+        -.095*hurt*sign+.07*sign*land+.016*support+.022*h.roll+.68*lean-.042*shift+.023*catchStep+.17*spill*fall(n,.68,1)-.115*restSide-.047*study+.061*h.habit*stoop);
       inv.copy(b.hips.quaternion).invert();
       for(const f of h.feet){
         const s=f.s,reach=fall(n,.22,.85);
@@ -1650,20 +1673,29 @@ export function createCast(T,scene){
         const liftArm=mix(armX,-.38+.087*sign-shoulder,pull)+.27*counter;
         const lowerArm=mix(liftArm,.105-shoulder,loose)-.13*tuck;
         const read=leading?check:0;
-        arm.rotation.set(mix(mix(lowerArm,-.955-shoulder,read),-.693-.028*s*h.habit-shoulder,warm),
-          mix(mix(armY,-s*.59,foldIn)+s*.23*loose,-s*.505,warm),
-          mix(mix(armZ,s*.20,pull),s*.139,warm)+s*(.26*reflex-.066*unwind+.052*wind+.14*(drive+counter)+.088*loose));
+        // The read pose brings the display up into view. Opposing
+        // shoulder and elbow arcs slide the gloves along each other
+        // rather than opening a gap at either end of the stroke.
+        const sweep=s*rub;
+        const reachY=mix(armY,-s*.59,foldIn)+s*.23*loose;
+        arm.rotation.set(mix(mix(lowerArm,-1.196-shoulder,read),-.67+.103*sweep-shoulder,warm),
+          mix(mix(reachY,-.662,read),-s*(.441-.02*sweep),warm),
+          mix(mix(mix(armZ,s*.20,pull),.085,read),s*.133,warm)+s*(.26*reflex-.066*unwind+.052*wind+.14*(drive+counter)+.088*loose));
         const foreX=mix(-.327-.148*(leading?1:0)-.19*walk-.127*sign*s-.058*breath-.15*check+.164*reachBack+.062*free
           -.068*settle+.11*s*(wheel-trail)-(leading?.35:runner?.47:heavy?.24:.56)*alert-.19*hurt+forearm
           -.26*approach-rest*(leading?.32:.106),-.041+.102*s*spill,lag);
         const foreZ=-s*(.063+(leading?.191:.16)*alert+.064*walk+.061*sway+.18*approach*(brace?1:0));
         const folded=mix(foreX,-2.16+.083*sign+forearm,foldIn);
         const relaxed=mix(folded,-.37+forearm,loose);
-        elbow.rotation.set(mix(mix(relaxed,-1.391+forearm,read),-1.349-.108*s*h.habit+forearm,warm)
+        elbow.rotation.set(mix(mix(relaxed,-1.249+forearm,read),-1.372-.073*sweep+forearm,warm)
             -.42*reflex-.16*unwind+.13*wind-drive*(1-.24*step+.13*s*sign),
-          s*mix(.075+.19*alert,.20,warm),mix(foreZ,-s*.25,foldIn+warm));
-        palm.rotation.set(.052*breath+.12*alert-.113*s*h.wristBeat-.14*(h.cuff-h.shoulder)-.18*lag-.26*foldIn-.074*warm+.14*read,
-          -s*.182+check*(leading?.43:0)+s*(.52*foldIn+.36*warm+.245*loose),s*(.037+.091*alert+.26*lag+.42*unwind+.093*wind));
+          s*mix(mix(.075+.19*alert,.012,read),.234+.02*sweep,warm),
+          mix(mix(mix(foreZ,-s*.25,foldIn),-.216,read),-s*(.244+.018*rub*rub),warm));
+        const palmX=.052*breath+.12*alert-.113*s*h.wristBeat-.14*(h.cuff-h.shoulder)-.18*lag-.26*foldIn;
+        const palmZ=s*(.037+.091*alert+.26*lag+.42*unwind+.093*wind);
+        palm.rotation.set(mix(mix(palmX,.048,read),-.088-.063*sweep,warm),
+          mix(mix(s*(-.182+.52*foldIn+.245*loose),.34,read),-s*(.006+.097*sweep),warm),
+          mix(mix(palmZ,.29,read),s*.443,warm));
       }
       patch(h.floor,0,0,-land*.095,.89+land*.44,1.09+land*1.61,.146+.62*land+.058*kneel,sx,sz);
       const glow=h.lamp.color;

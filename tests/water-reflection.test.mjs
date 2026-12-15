@@ -112,3 +112,30 @@ test('mirror reset drops stale contents, invalidates quiet cadence and permits r
   water.invalidate();water.update(viewport,2.01,true,true);
   assert.equal(ready.value,1);assert.equal(count(),2);
 });
+
+test('horizon pan skips a fully offscreen patch and captures it as the far edge returns',()=>{
+  for(const mobile of [true,false]){
+    const {viewport,water,count,scene}=fixture();
+    const mesh=scene.children[0];mesh.updateMatrixWorld();
+    viewport.position.set(-1.55,1.5,5.55);
+    // Pitch up until the water surface is entirely below the screen.
+    // Its bulky default sphere would still report an intersection.
+    viewport.rotation.set(.32,0,0);viewport.updateMatrixWorld();
+    const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4()
+      .multiplyMatrices(viewport.projectionMatrix,viewport.matrixWorldInverse));
+    assert.ok(frustum.intersectsObject(mesh));
+    assert.ok(!frustum.intersectsBox(new T.Box3().setFromObject(mesh)));
+    water.update(viewport,1,false,mobile);assert.equal(count(),0);
+    // Only the far edge is in view. The skipped capture shouldn't consume
+    // a refresh interval or let an old reflection linger.
+    viewport.rotation.x=.25;viewport.updateMatrixWorld();
+    const box=new T.Box3().setFromObject(mesh);
+    assert.ok(mesh.position.clone().project(viewport).y< -1);
+    assert.ok(new T.Vector3(mesh.position.x,mesh.position.y,box.min.z).project(viewport).y> -1);
+    water.update(viewport,1.01,false,mobile);assert.equal(count(),1);
+    viewport.rotation.x=.32;viewport.updateMatrixWorld();
+    water.update(viewport,2,false,mobile);assert.equal(count(),1);
+    viewport.position.x+=.2;viewport.rotation.x=.25;viewport.updateMatrixWorld();
+    water.update(viewport,2.01,false,mobile);assert.equal(count(),2);
+  }
+});

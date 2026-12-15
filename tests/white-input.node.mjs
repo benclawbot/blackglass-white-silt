@@ -68,6 +68,7 @@ class Stub {
 }
 function run({touch=true,locked=true,width=390,height=844,quiet=false,hz=60,webgl=true,storage,chapter}={}){
   const document=new Stub('document'),window=new Stub('window'),nodes={};
+  const motion=new Stub('media');motion.matches=quiet;
   window.localStorage=storage;
   if(chapter)window.location={href:"https://white-silt.invalid/?chapter="+encodeURIComponent(chapter),assign(){}};
   document.body=new Stub('body');
@@ -82,7 +83,7 @@ function run({touch=true,locked=true,width=390,height=844,quiet=false,hz=60,webg
   const env={
     ...ownModules,console:{...console,error:e=>{exception=e}},T:{...T},buildWorld,createMission,createCast,makeViewProp,createSetpiece,installCinema,installWater,installScans,createEffects,visibleContact,createSoundscape,
     document,navigator:{maxTouchPoints:touch?5:0},window,
-    matchMedia:q=>({matches:q.includes('coarse')?touch:q.includes('reduced-motion')?quiet:false}),
+    matchMedia:q=>q.includes('reduced-motion')?motion:{matches:q.includes('coarse')?touch:false},
     innerWidth:width,innerHeight:height,devicePixelRatio:3,
     requestAnimationFrame:fn=>{callback=fn;return 1},cancelAnimationFrame:()=>{},
     performance:{now:()=>ms},Math,URL,Float32Array,Date,setTimeout,clearTimeout,
@@ -96,6 +97,7 @@ function run({touch=true,locked=true,width=390,height=844,quiet=false,hz=60,webg
   if(webgl&&exception)throw exception;
   const step=(n=1)=>{for(let i=0;i<n;i++){if(!callback)throw Error('No active callback');const f=callback;callback=null;ms+=1000/hz;f(ms);}};
   const wait=t=>step(Math.ceil(t*hz));
+  const suspend=t=>{ms+=1000*t}; // A hidden page may not get any animation callbacks.
   const click=id=>{assert(!$(id).hidden&&!$(id).disabled,id+' disabled');$(id).emit('click');};
   const evt=(pointerId,clientX,clientY,pointerType='touch',button=0)=>({pointerId,clientX,clientY,pointerType,button,buttons:1});
   const down=(id,p,x=0,y=0,type,button)=>$(id).emit('pointerdown',evt(p,x,y,type,button));
@@ -104,7 +106,8 @@ function run({touch=true,locked=true,width=390,height=844,quiet=false,hz=60,webg
   const key=(code,hold=true)=>document.emit(hold?'keydown':'keyup',{code});
   const rotate=(w,h)=>{app.innerWidth=w;app.innerHeight=h;window.emit('resize');};
   const start=()=>{step();click('start');step(3);assert.equal(get().mode,'play');assert.equal($('hud').hidden,false);};
-  return {$,get,down,drag,up,document,window,key,step,wait,click,rotate,start,hz};
+  const setMotion=matches=>{motion.matches=matches;motion.emit('change',{matches});};
+  return {$,get,down,drag,up,document,window,key,step,wait,click,rotate,start,hz,setMotion,suspend};
 }
 test('offline asset references / matching HUD endpoints',()=>{
   for(const m of main.matchAll(/\$\('([^']+)'\)/g))assert(html.includes('id="'+m[1]+'"'),'missing '+m[1]);
@@ -1041,4 +1044,49 @@ test('opening the survey at mission end retains the comparison, does not rewrite
  a.click('mapOpen');a.wait(.4);a.click('mapClose');
  assert.equal(a.$('campaignNext').textContent,next);assert.equal(a.get().mode,'win');
  assert.equal(writes.length,count);assert.equal(a.$('runClock').textContent,'1:12 · New best −0:18');
+});
+
+test('The live OS reduced-motion preference freezes sector motion but does not pause or reset the run',()=>{
+ const a=run({chapter:'turbine'});a.start();a.step(40);
+ const {mission,scene}=a.get(), rotor=scene.getObjectByName('Works / rotor');
+ const running=rotor.instanceMatrix.array.slice(),before=mission.state.elapsed;
+ a.setMotion(true);a.step(20);
+ assert.deepEqual(rotor.instanceMatrix.array,running);
+ assert.equal(a.get().mode,'play');assert.equal(a.get().mission,mission);
+ assert(mission.state.elapsed>before);
+ a.setMotion(false);a.step();
+ assert.deepEqual(rotor.instanceMatrix.array,running);
+ a.step(10);
+ assert.notDeepEqual(rotor.instanceMatrix.array,running);
+});
+
+test('hidden survey remains open across rotations, a long pause and background graphics recovery',()=>{
+ const a=run({chapter:'freight',touch:true});
+ a.start();a.click('menu');a.click('mapOpen');
+ const {mission,renderer}=a.get(),elapsed=mission.state.elapsed,canvas=renderer.domElement;
+ let focus=0;a.$('mapClose').focus=()=>focus++;
+ a.document.hidden=true;a.document.emit('visibilitychange');a.document.emit('freeze');a.window.emit('pagehide');
+ for(let i=0;i<30;i++)a.rotate(...(i%2?[480,320]:[320,480]));
+ canvas.emit('webglcontextlost');canvas.emit('webglcontextrestored');a.suspend(600);a.step();
+ assert.equal(a.$('mapClose').hidden,false);
+ const n=focus;
+ a.document.hidden=false;a.document.emit('visibilitychange');a.window.emit('pageshow',{persisted:true});
+ assert.equal(a.get().mode,'pause');assert.equal(focus,n+1);
+ assert.equal(a.get().mission,mission);assert.equal(mission.state.elapsed,elapsed);
+ assert.equal(a.$('mapOpen')['aria-expanded'],'true');
+ a.click('mapClose');a.click('retry');assert.equal(a.get().mode,'play');
+});
+
+test('Last Freight shows each load and repeats 03 on the second trip in both the HUD and Field Log',()=>{
+ const plan=ownModules.CAMPAIGN_LEVELS.find(p=>p.id==='freight'),grid=campaignGrid(plan);
+ const a=run({chapter:'freight',touch:true});a.start();
+ const p=a.get().player,go=mark=>{const at=grid.locate(mark);p.x=at.x;p.z=at.z;a.step(5)};
+ const deliver=()=>{go('3');a.down('use',28,200,600);a.wait(.75);a.up(28);a.step(5)};
+ go('2');assert.equal(a.$('phase').textContent,'03');assert.equal(a.$('objective').textContent,'Deliver medical kits · 1/2');
+ deliver();a.click('menu');assert.equal(a.$('waypoint3').textContent,'Freight car · 1/2');
+ a.click('retry');go('1');assert.equal(a.$('phase').textContent,'03');
+ assert.equal(a.$('objective').textContent,'Deliver blankets · 2/2');
+ a.click('menu');assert.match(a.$('runDetail').textContent,/Section 4 \/ 5 · Deliver blankets · 2\/2/);
+ a.click('retry');deliver();assert.equal(a.$('phase').textContent,'X');
+ a.click('menu');assert.equal(a.$('waypoint3').textContent,'Freight car · 2/2');
 });

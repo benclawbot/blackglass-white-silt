@@ -85,3 +85,24 @@ test('reading-size and thumbnail share one high density route, with no accumulat
  assert.deepEqual(transforms,Array.from({length:3},()=>[2,0,0,2,0,0]));
  assert.equal(log.length,1);
 });
+
+test('survey never snaps a trail endpoint onto a nearby landmark or buries it under a label',()=>{
+ for(const plan of levels){
+  const grid=sectorGrid(plan),log=createRouteLog(plan),mission=createCampaignMission(plan);
+  mission.restart();const stops=stopsFor(plan,mission.state);
+  const arcs=[],points=[];
+  const ctx=new Proxy({arc:(x,y,r)=>arcs.push([x,y,r]),lineTo:(x,y)=>points.push([x,y])},{get:(t,key)=>t[key]??(()=>{})});
+  const canvas={width:600,getContext:()=>ctx};
+  for(const mark of '123X')for(const [dx,dz] of [[0,0],[1.9,0],[-1.9,0],[0,-2.3],[0,2.8],[1.45,-1.45],[-1.45,1.45],[1.17,2.02]]){
+   const origin=grid.locate(mark),p={x:origin.x+dx,z:origin.z+dz};
+   arcs.length=points.length=0;log.start(p);log.draw(canvas,stops,p);
+   const [px,py,r]=arcs.pop();
+   assert.equal(r,8);assert.deepEqual([px,py],points[1]);
+   assert.equal(arcs.length,4);
+   for(const [x,y] of arcs){
+    assert.ok(Math.hypot(x-px,y-py)>=28.9,[plan.id,mark,dx,dz,x,y,px,py].join(' '));
+    assert.ok(x>=18&&x<=282&&y>=18&&y<=282);
+   }
+  }
+ }
+});

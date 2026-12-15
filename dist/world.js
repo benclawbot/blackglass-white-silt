@@ -1517,6 +1517,7 @@ export function buildWorld(T, scene, renderer, terrainManager) {
   }
   for(const b of batches.values()){
     const meshes=new T.InstancedMesh(b.g,b.m,b.colors.length);
+    if(b.g===cube&&b.m===concrete)meshes.name='Wash / fixed masonry';
     b.transforms.forEach((m,i)=>{meshes.setMatrixAt(i,m);meshes.setColorAt(i,b.colors[i])});
     meshes.computeBoundingSphere();world.add(meshes);
   }

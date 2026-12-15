@@ -480,7 +480,7 @@
  #end .tag{display:none}
  #end .survey{grid-template-columns:minmax(0,104px) 1fr}
 }
-@media(min-width:730px),(max-height:515px) and (min-width:550px){
+@media(min-width:680px),(max-height:565px) and (min-width:460px) and (orientation:landscape){
  #end:not(.configuring){
   display:grid;grid-template-columns:minmax(0,340px) minmax(0,340px);
   grid-template-rows:auto auto;align-content:safe center;justify-content:start;
@@ -494,7 +494,7 @@
   position:static;transform:none;border:0;padding:0;
  }
 }
-@media(max-height:515px) and (min-width:550px){
+@media(max-height:515px) and (min-width:460px) and (orientation:landscape){
  #routeSheet{padding:6px 8px}
  #routeSheet .survey{grid-template-columns:minmax(0,40fr) minmax(0,60fr);gap:7px}
  #routeSheet #routeMap{max-width:115px;justify-self:center}
@@ -540,7 +540,7 @@
 #end #switchCancel{width:100%;min-width:48px;border:0;border-top:1px solid var(--line);background:#12222c;
  font:800 .7rem/1.15 Arial;letter-spacing:.06em}
 #switchNotice{color:#ffcea2}
-@media(min-width:730px),(max-height:515px) and (min-width:550px){
+@media(min-width:680px),(max-height:565px) and (min-width:460px) and (orientation:landscape){
  #end #switchSheet{grid-column:2;grid-row:1;align-self:end;width:100%}
 }
 @media(max-width:549px){
@@ -637,10 +637,11 @@
  width:20px;height:20px;line-height:1;font-size:1rem;background:#101e26;
  border:1px solid #b5cbd58c
 }
-@media(max-height:515px) and (min-width:550px){
+@media(max-height:515px) and (min-width:460px) and (orientation:landscape){
  #routeArt{max-width:115px}
 }
 #end.inspecting{
+ --sheet-height:100vh;
  display:flex;justify-content:safe center;align-items:center;
  background:linear-gradient(110deg,#05111bef,#091622c4);
 }
@@ -657,7 +658,7 @@
  font:800 clamp(1.1rem,4vmin,1.5rem)/1.15 Arial;margin:0
 }
 #end.inspecting #routeArt{
- max-width:none;width:min(100%,max(200px,calc(100vh - 344px - var(--safe-t) - var(--safe-b))));
+ max-width:none;width:min(100%,max(200px,calc(var(--sheet-height) - 344px - var(--safe-t) - var(--safe-b))));
 }
 #end.inspecting #routeMap{max-width:none}
 #end.inspecting #waypoints{gap:0;font-size:.91rem}
@@ -673,22 +674,58 @@
 #end #mapClose{min-width:48px;width:100%;padding-inline:8px}
 @media(max-height:650px),(max-width:369px){
  #end.inspecting #routeSheet{padding:9px;gap:6px}
- #end.inspecting #routeArt{width:min(100%,max(180px,calc(100vh - 296px - var(--safe-t) - var(--safe-b))))}
+ #end.inspecting #routeArt{width:min(100%,max(180px,calc(var(--sheet-height) - 296px - var(--safe-t) - var(--safe-b))))}
  #end.inspecting #waypoints{font-size:.84rem}
  #end.inspecting #waypoints li{padding:3px 0;gap:6px}
  #end.inspecting #runClock{font-size:.69rem}
  #end.inspecting #surveyKey{font-size:.73rem}
 }
-@media(min-width:730px),(max-height:515px) and (min-width:550px){
+@media(min-width:680px),(max-height:565px) and (min-width:460px) and (orientation:landscape){
  #end.inspecting #routeSheet{grid-template-columns:minmax(0,1fr) minmax(0,.89fr);
   width:min(100%,904px);column-gap:clamp(10px,2.3vw,28px);align-items:center}
  #end.inspecting #routeArt{grid-column:1;grid-row:1/6;
-   width:min(100%,max(180px,calc(100vh - 92px - var(--safe-t) - var(--safe-b))))}
+   width:min(100%,max(180px,calc(var(--sheet-height) - 92px - var(--safe-t) - var(--safe-b))))}
  #end.inspecting #routeSheet :is(header,#surveyName,#waypoints,#surveyKey,#mapClose){grid-column:2}
  #end.inspecting #surveyName{font-size:clamp(1rem,3.6vmin,1.45rem)}
 }
-@media(max-height:366px) and (min-width:550px){
- #end.inspecting #routeArt{width:min(100%,max(160px,calc(100vh - 48px - var(--safe-t) - var(--safe-b))))}
+@media(max-height:366px) and (min-width:460px) and (orientation:landscape){
+ #end.inspecting #routeArt{width:min(100%,max(160px,calc(var(--sheet-height) - 48px - var(--safe-t) - var(--safe-b))))}
  #end.inspecting #routeSheet{gap:5px 12px}
  #end.inspecting #surveyKey{font-size:.71rem}
+}
+
+/* V32 · Keep a station number even in the minimal sector HUD. Continuous
+   readings have one stable spoken cue, not a stream of numbers. */
+#stationSpeech{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.capture-minimal.sector #phase{display:block}
+@supports(height:100dvh){#end.inspecting{--sheet-height:100dvh}}
+@media(max-width:549px) and (min-width:460px) and (max-height:515px) and (orientation:landscape){
+ #end:not(.configuring){gap:6px 12px;padding-inline:max(12px,var(--safe-l)) max(12px,var(--safe-r))}
+ #end .tag{display:none}
+ #end h2{font-size:clamp(1.65rem,8vh,2rem)}
+ #end #runBrief{gap:6px}
+ #end #runBrief p,#end #switchBrief{font-size:.78rem;line-height:1.25}
+ #end .chapterRow label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ #end .chapterRow select{padding-inline:3px;font-size:.77rem}
+ #end .chapterRow button{padding-inline:5px;font-size:.67rem}
+ #end .menuRow button{font-size:.66rem;letter-spacing:.02em}
+ #end .chapterRow{gap:4px}
+ #end #switchStill{min-height:56px}
+ #end #switchPlace{font-size:.59rem;letter-spacing:.02em}
+ #end #switchTitle{font-size:1rem}
+ #end #switchSheet{grid-column:2;grid-row:1;align-self:end;width:100%}
+ #end #switchBrief{padding:6px 8px}
+}
+@media(max-height:308px) and (min-width:460px) and (orientation:landscape){
+ #end:not(.configuring){gap:4px 10px;padding-block:max(5px,var(--safe-t)) max(5px,var(--safe-b))}
+ #end #runBrief{gap:5px}
+ #end #routeHint{line-height:1.15;padding-top:3px;margin-top:3px}
+ #end #waypoints li{padding-block:1px}
+ #end.inspecting #routeSheet{padding:6px;gap:4px 10px}
+}
+@media(max-width:315px){
+ #end.inspecting #routeSheet{gap:4px}
+ #end.inspecting #surveyKey{font-size:.7rem;gap:1px}
+ #end #waypoints li{gap:4px}
+ #end #routeSheet{padding:6px}
 }

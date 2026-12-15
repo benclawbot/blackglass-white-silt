@@ -35,6 +35,12 @@ export function stopsFor(plan,s){
  return stops.map(({symbol,label},index)=>{
   let status=plan?s.stationStates[symbol]:index<s.phase?'done':index===s.phase?'active':'locked';
   if(complete)status=(symbol==='X'||!plan||status==='done')?'done':'skipped';
+  // The car is visited twice. Distinguish one load aboard from a fresh
+  // locked platform without changing any mission flag or completion rule.
+  if(plan?.id==='freight'&&symbol==='3'){
+   const aboard=complete?2:Math.floor((s.phase||0)/2);
+   label+=' · '+aboard+'/2';
+  }
   return {symbol,label,status};
  });
 }
@@ -80,9 +86,28 @@ export function createRouteLog(plan){
   // Plot only authored landmarks. No actors, objectives inferred from
   // hidden state, route recommendations, or continuously updating overlay.
   ctx.font='bold 28px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+  const px=x(p.x),py=y(p.z);
   for(const {symbol,status} of stops){
-   const marker=markers[symbol],u=x(marker.x),v=y(marker.z);
+   const marker=markers[symbol],anchorX=x(marker.x),anchorY=y(marker.z);
    const current=status==='active',done=status==='done',choice=status==='available';
+   let u=anchorX,v=anchorY;
+   // At this map scale a badge spans several metres. Keep the actual
+   // trail endpoint fixed and offset only the nearby label, with a leader.
+   const dx=u-px,dy=v-py,d=Math.hypot(dx,dy);
+   if(d<29){
+    if(d>.1){u+=dx*(29-d)/d;v+=dy*(29-d)/d}
+    if(d<=.1||u<22||u>278||v<22||v>278){
+     // Near an edge use the closest safe alternative that also keeps
+     // diagonal approaches clear of the player. Drawn only on pause.
+     for(const [ox,oy] of [[0,29],[0,-29],[29,0],[-29,0]]){
+      const a=anchorX+ox,b=anchorY+oy;
+      if(a<22||a>278||b<22||b>278||Math.hypot(a-px,b-py)<29)continue;
+      u=a;v=b;break;
+     }
+    }
+    ctx.strokeStyle='#d4e1e7';ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(anchorX,anchorY);ctx.lineTo(u,v);ctx.stroke();
+   }
    ctx.strokeStyle=current?'#171b20':choice||done?'#fff3db':'#889faa';
    ctx.fillStyle=current?'#ffb269':done?'#d0e3ec':'#121e26';
    ctx.lineWidth=choice?4:2.5;
@@ -90,16 +115,9 @@ export function createRouteLog(plan){
    ctx.fillStyle=current||done?'#101d26':'#fff9ed';
    ctx.fillText(symbol,u,v+1);
   }
-  // A white ring replaces the dot on arrival so it cannot erase a label.
-  const nearby=Object.values(markers).find(m=>Math.hypot(x(m.x)-x(p.x),y(m.z)-y(p.z))<28);
   ctx.beginPath();
-  if(nearby){
-   ctx.arc(x(nearby.x),y(nearby.z),24,0,Math.PI*2);
-   ctx.strokeStyle='#fffaf2';ctx.lineWidth=4;ctx.stroke();
-  }else{
-   ctx.arc(x(p.x),y(p.z),8,0,Math.PI*2);
-   ctx.fillStyle='#fffaf2';ctx.strokeStyle='#10202b';ctx.lineWidth=4;ctx.fill();ctx.stroke();
-  }
+  ctx.arc(px,py,8,0,Math.PI*2);
+  ctx.fillStyle='#fffaf2';ctx.strokeStyle='#10202b';ctx.lineWidth=4;ctx.fill();ctx.stroke();
  }
  return {start,sample,draw,elapsed:s=>priorSeconds+s.elapsed,get length(){return count/2}};
 }

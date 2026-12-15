@@ -86,13 +86,54 @@ export function worksAtlas(T,theme) {
         paint('#554e47',u,0,17,512);paint('#e0c7a5',u+2,1,3,512);
         for(let i=0;i<6;i++)paint('#382c24',u+5,24+i*89,6,5);
       }
-      if(tile===1||tile===2)mark('#fcf6ec',['','SILT','NORTH',''][tile],55,278,388,118);
-      paint('#151e24',324,60,140,67);mark(ivory,'WSU 4632'+tile+'9',328,88,126,21);
-      mark('#b7bdba','G1 / 3620',328,117,119,18);
-      for(let i=0;i<36;i++)paint('#2e2e2c86',36+rnd()*442,493-rnd()*46,2+rnd()*11,4+16*rnd());
+      // Keep the centre clear for actual locking bars, badge and cargo
+      // rails. One high stencil and a smaller ID/weight field below.
+      const lettering='#8effff',edge='#373533',oxidised='#713c2c';
+      const label=['P-09','SILT','NORTH','R-16'][tile];
+      // Excess blue stores stencil coverage, not a visible cyan paint.
+      const wing=(u,v,w)=>{
+        for(let j=0;j<3;j++)for(let row=0;row<10;row++)
+          paint(lettering,u+j*w-row*2,v+row*6,w*.72,6);
+      };
+      for(const v of [8,476]){
+        paint('#342928ae',4,v,504,28);
+        paint('#f4dfbe88',5,v+1,501,4);
+        for(const u of [5,462]){
+          paint('#726659',u,v,44,29);paint('#251f21',u+8,v+6,27,15);
+          paint('#efa87384',u+9,v+21,25,3);
+        }
+      }
+      paint('#3f322c73',29,35,454,13);
+      if(tile===1||tile===2){
+        wing(66,62,19);
+        mark(lettering,label,118,120,231,89);
+      }else{
+        paint('#292625ab',53,61,149,91);
+        mark(lettering,label,63,131,125,57);
+        for(let row=0;row<20;row++){
+          const shift=Math.abs(row-10)*3;
+          for(let i=0;i<3;i++)paint(lettering,258+i*52-shift,70+row*3,28,3);
+        }
+      }
+      // A separate faded stencil, lot card, and physical seal at the
+      // bottom. Oxblood runs and missing paint follow the corrugations.
+      mark(lettering,'WSU 4632'+tile+'9',48,369,182,27);
+      mark(lettering,'G1 / 3620',48,404,112,20);
+      paint(edge,330,342,111,75);
+      paint(lettering,334,346,103,67);
+      for(let i=0;i<18;i++)paint('#34312d',341+i*5,351,1+3*rnd(),28);
+      paint(oxidised,339,386,92,19);mark(lettering,'SEAL '+(24+tile),344,401,81,15);
+      for(let i=0;i<16;i++){
+        const u=i*32;
+        paint('#251d1a18',u,45,7,94);
+        paint('#39242030',u,35,1+2*rnd(),28+rnd()*157);
+        for(let j=0;j<4;j++)paint('#48373946',u+rnd()*18,63+rnd()*73,rnd()*11,1+rnd()*3);
+        paint('#7f392885',u+4,466-rnd()*20,3+rnd()*5,14+rnd()*19);
+      }
+      for(let i=0;i<51;i++)paint('#2e2e2c86',36+rnd()*442,458-rnd()*36,2+rnd()*11,4+16*rnd());
       for(let i=0;i<7;i++){
-        paint('#984e2870',rnd()*500,0,4+rnd()*5,30+rnd()*81);
-        paint('#25222699',335,160+i*15,49+rnd()*51,5);
+        paint('#984e2870',rnd()*500,23,4+rnd()*5,30+rnd()*81);
+        paint('#25222699',295,425+i*5,69+rnd()*61,3);
       }
     }
   }

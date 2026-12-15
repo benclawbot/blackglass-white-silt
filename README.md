@@ -438,3 +438,23 @@ rules, routes, level collision and the V30 skyline art are retained.
   fade a closing sound instead of cutting the waveform at the boundary.
 - The quarry's lighting bake avoids unnecessary staging while retaining
   the same atlas data. Software checks do not establish Android FPS.
+
+## V32: Weather and wayfinding that fit each sector
+
+[Build brief](docs/V32-BUILD-BRIEF.md). White Silt remains solo; routes,
+mission rules, collision and controls are retained.
+
+- Glass Works, Last Freight, and Relay have more distinctive physical
+  detail where the player approaches the equipment. No new external art.
+- Frost, ash and dust read as properties of the ground, rather than its
+  distance from the original quarry centerline. Coastal and open-sector
+  gusts stay near the route; sheltered rooms have no ground-level gusts.
+- Changing the operating system's reduced-motion preference during play
+  clears moving particles and freezes the current animated pose without
+  resetting the run. World motion rejoins without an orientation jump.
+- The map and live station readout agree on the signed destination.
+  Worker gestures look more intentional, and timing chimes are clearer
+  without raising their volume.
+- The Wash skips fully hidden masonry and avoids drawing a mirror when its
+  puddle is fully outside the frame. Matched software rendering and input
+  tests do not establish physical phone FPS.

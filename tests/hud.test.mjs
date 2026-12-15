@@ -64,3 +64,34 @@ test('The action availability color follows the current window at an unchanged l
  state.prompt='';update(state);assert.equal(button.hidden,true);
  state.prompt='HOLD';update(state);assert.ok(!classes.has('ready'));
 });
+
+test('station identity follows branch changes and return trips even within one section',()=>{
+ const {$,state,show}=fixture();
+ Object.assign(state,{stage:'sector',phase:0,phaseCount:5,action:'pickup',stationId:'2',objective:'Medical kits'});
+ show();assert.equal($('phase').textContent,'02');assert.equal($('objective').textContent,'Medical kits · 1/2');
+ state.stationId='1';state.objective='Blankets';state.elapsed=8;show();
+ assert.equal($('phase').textContent,'01');assert.equal($('task').classes.has('settled'),false);
+ Object.assign(state,{action:'unload',carrying:'Medical kits',stationId:'3',phase:3,prompt:'HOLD · Unload'});
+ show('→ 1 m');assert.equal($('phase').textContent,'03');assert.equal($('phase')['aria-label'],'Station 3. Section 4 of 5');
+ assert.equal($('bearing').textContent,'HERE');assert.equal($('objective').textContent,'Deliver medical kits · 2/2');
+ Object.assign(state,{action:'exit',carrying:'',stationId:'X',phase:4,prompt:'',objective:'Exit'});
+ show('↑ 7 m');assert.equal($('phase').textContent,'X');assert.equal($('bearing').textContent,'↑ 7 m');
+});
+
+test('alignment and settling announce useful changes, not live degrees or frame-by-frame percentages',()=>{
+ const {$,state,show}=fixture();
+ Object.assign(state,{stage:'sector',action:'align',stationId:'1',alignment:1,objective:'Find the reflection'});
+ let writes=0,current='';
+ Object.defineProperty($('stationSpeech'),'textContent',{get:()=>current,set:value=>{writes++;current=value}});
+ show();assert.equal($('radio')['aria-live'],'off');assert.equal(current,'Drag left to align.');
+ state.alignment=.8;show();assert.equal(writes,1);
+ state.alignment=-.5;show();assert.equal(current,'Drag right to align.');
+ state.alignment=.01;show();assert.equal(current,'Reflection aligned. Stay still.');
+ Object.assign(state,{action:'still',alignment:null,objective:'Settling · 10%'});
+ show();assert.equal(current,'Reading in progress. Stay still.');assert.equal($('radio')['aria-live'],'polite');
+ state.objective='Settling · 72%';show('→ 1 m');
+ assert.equal($('objective')['aria-live'],'off');assert.equal($('objective').textContent,state.objective);
+ assert.equal($('bearing').textContent,'HERE');assert.equal(writes,4);
+ Object.assign(state,{action:'exit',stationId:'X',objective:'Exit'});show();
+ assert.equal($('objective')['aria-live'],'polite');assert.equal(current,'');assert.equal(writes,5);
+});

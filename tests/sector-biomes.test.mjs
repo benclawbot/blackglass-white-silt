@@ -71,3 +71,17 @@ test('wind rotors move, respect reduced motion and never move floor collision',(
     else globalThis.matchMedia=saved;
   }
 });
+
+test('Live reduced motion freezes the current rotor pose and rejoins without a time jump',()=>{
+  const {world,scene}=create('turbine');
+  const data=scene.getObjectByName('Works / rotor').instanceMatrix.array;
+  world.update(.01,6,{},false);
+  const running=data.slice();
+  for(const t of [6.016,7,42])world.update(.016,t,{},true);
+  assert.deepEqual(data,running);
+  world.update(.016,42.016,{},false);
+  assert.deepEqual(data,running);
+  world.update(.016,42.032,{},false);
+  assert.notDeepEqual(data,running);
+  world.dispose();
+});

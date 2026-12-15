@@ -1,6 +1,7 @@
 // WHITE SILT • The outer works. Layout coordinates are shared with navigation;
 // no centerline bounds, invisible dividers or random obstacles in the streets.
 // Original geometry and signage. Bundled surface resources: assets/terrain/CREDITS.md.
+import { glassRoof, foliageFinish, relaySector } from './yard-detail.js';
 import { iceFinish, paintYardParts, shelfCrown, yardFinish } from './near-relief.js';
 import { bakeDistrictRim, hasDistrictRim } from './sky-relief.js';
 import { stationArt } from './station-art.js';
@@ -445,7 +446,10 @@ function weathered(T,maps,metal){
         `:`
           vec3 ink=texture2D(records,fileUv).rgb;
           diffuseColor.rgb*=.48+1.43*ink.g;
-          diffuseColor.rgb=mix(diffuseColor.rgb,ink,.73*smoothstep(.77,.918,ink.g));
+          // Cool excess is a packed stencil mask. It survives mip
+          // filtering so the small type doesn't vanish at room distance.
+          float stencil=smoothstep(.013,.52,ink.b-ink.r);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.91,.83,.68)*(.79+.24*scale.g),.87*stencil);
         `):metal?'':wallStyle(maps.theme)}
         ${metal?`
           // Oxidation and paint chips follow the material grain.
@@ -526,16 +530,18 @@ function horizonProfile(T,theme){
   t.name='District skyline profile';t.wrapS=T.RepeatWrapping;
   t.needsUpdate=true;t.minFilter=t.magFilter=T.LinearFilter;return t;
 }
-function makeSky(T,maps,air){
+function makeSky(T,maps,air,size){
+  const glazed=maps.theme==='glass';
   const night=maps.theme==='reservoir',sunset=maps.theme==='beacon',industrial=maps.theme==='kilns';
   const extraSky=maps.theme!=='relay';
   const sky=new T.Mesh(new T.SphereGeometry(1,24,12),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,depthTest:false,
-    uniforms:{atmosphere:{value:air},high:{value:new T.Color(yards[maps.theme][10])},
+    uniforms:{...(glazed?{roofOrigin:{value:new T.Vector2(size.cx,size.cz)}}:{}),atmosphere:{value:air},high:{value:new T.Color(yards[maps.theme][10])},
       clouds:{value:maps.sky},ridge:{value:maps.rim||null},profile:{value:maps.horizon||null},yardTime:maps.clock},
     vertexShader:`varying vec3 ray;
       void main(){ray=position;gl_Position=(projectionMatrix*vec4(mat3(viewMatrix)*position,1.)).xyww;}`,
     fragmentShader:`varying vec3 ray;uniform vec3 atmosphere,high;uniform sampler2D clouds,ridge,profile;uniform float yardTime;
+      ${glazed?'uniform vec2 roofOrigin;':''}
       ${night||sunset||maps.theme==='turbine'?`
         // atan jumps by one turn due west. Use the short wrapped gradient
         // there: otherwise the mip selector blurs an entire strip of sky.
@@ -593,6 +599,7 @@ function makeSky(T,maps,air){
           col=mix(col,air*.70,1.-smoothstep(-.004,.005,h-horizon.g));
           col=mix(col,air*.58,1.-smoothstep(-.003,.003,h-horizon.b));
         `:''}
+        ${glazed?glassRoof:''}
         gl_FragColor=vec4(col,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -612,17 +619,23 @@ function hangingBeds({cx,cz},place){
 }
 function winterEdges(T,group,maps,random,size,clumps,forest){
   const pos=[],uv=[],tone=[],index=[];
-  function atlas(x,y,z,h,tile,shade){
+  function atlas(x,y,z,h,tile,shade,leaf=false){
     const width=h*(.19+random()*.10),start=random()*TAU;
     const u=(tile%4)*.25,v=tile<4?.5:0;
     for(let i=0;i<2;i++){
       const a=start+i*TAU/4,dx=Math.cos(a)*width,dz=Math.sin(a)*width,base=pos.length/3;
-      pos.push(x-dx,y,z-dz,x+dx,y,z+dz,x+dx,y+h,z+dz,x-dx,y+h,z-dz);
-      uv.push(u+.009,v+.009,u+.241,v+.009,u+.241,v+.472,u+.009,v+.472);
+      // Pairs of leaves fan out away from a shared root in the planter.
+      const bend=leaf?h*(.34+.095*(tile%4)):0;
+      const reach=leaf?h*(.64+.06*(tile%7)-i*.09):h;
+      const tipX=x-Math.sin(a)*bend,tipZ=z+Math.cos(a)*bend;
+      pos.push(x-dx,y,z-dz,x+dx,y,z+dz,tipX+dx,y+reach,tipZ+dz,tipX-dx,y+reach,tipZ-dz);
+      if(leaf)uv.push(-2,0,-1,0,-1,1,-2,1);
+      else uv.push(u+.009,v+.009,u+.241,v+.009,u+.241,v+.472,u+.009,v+.472);
       index.push(base,base+1,base+2,base,base+2,base+3);
       for(let j=0;j<4;j++){
         const s=(j<2?.26:1.06)*shade;
-        if(maps.theme==='glass')tone.push(.78*s,1.02*s,.55*s);
+        if(leaf)tone.push((.63+.052*tile)*s,(.77+.023*tile)*s,(.96-.053*tile)*s);
+        else if(maps.theme==='glass')tone.push(.78*s,1.02*s,.55*s);
         else if(maps.theme==='turbine')tone.push(1.75*s,1.28*s,.72*s);
         else tone.push(.86*s,.92*s,s);
       }
@@ -635,6 +648,12 @@ function winterEdges(T,group,maps,random,size,clumps,forest){
       geo.setAttribute(key,new T.Float32BufferAttribute(arr,n));
     geo.setIndex(index.slice());
     const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({map,alphaTest:.35,vertexColors:true,side:T.DoubleSide}));
+    if(maps.theme==='glass'&&map===maps.weed){
+      mesh.material.customProgramCacheKey=()=> 'winter-house-leaves';
+      mesh.material.onBeforeCompile=s=>{
+        s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>',foliageFinish);
+      };
+    }
     mesh.name=name; group.add(mesh);
     pos.length=uv.length=tone.length=index.length=0;
   }
@@ -651,9 +670,9 @@ function winterEdges(T,group,maps,random,size,clumps,forest){
   if(maps.theme==='glass')hangingBeds(size,(x,y,z,d)=>{
     for(let j=-3;j<=3;j++){
       const a=.84+.70*random(),u=x+j*.337;
-      atlas(u,y+.111,z,a,Math.floor(random()*8),1.56);
+      atlas(u,y+.111,z,a,Math.floor(random()*8),1.56,true);
       // Smaller trailing fronds wrap over the edge.
-      if(j!==d)atlas(u,y+.02,z+.357,-Math.min(a*.85,y-2.3),Math.floor(random()*8),1.31);
+      if(j!==d)atlas(u,y+.02,z+.357,-Math.min(a*.85,y-2.3),Math.floor(random()*8),1.31,true);
     }
   });
   finish(maps.weed,'Works / seam grass');
@@ -663,7 +682,7 @@ function winterEdges(T,group,maps,random,size,clumps,forest){
 // members sit inside the player's 24 cm padding, never across an open cell.
 function workshops(T,root,theme,palette,maps){
   const shapes={slab:new T.BoxGeometry(),beam:new T.BoxGeometry(),light:new T.BoxGeometry(),
-    drum:new T.CylinderGeometry(.5,.5,1,12),jet:new T.CylinderGeometry(.39,.5,1,12),crag:new T.CylinderGeometry(.16,.58,1,5),cargo:new T.BoxGeometry(),rotor:new T.BoxGeometry()};
+    drum:theme==='relay'?relaySector(T):new T.CylinderGeometry(.5,.5,1,12),jet:new T.CylinderGeometry(.39,.5,1,12),crag:new T.CylinderGeometry(.16,.58,1,5),cargo:new T.BoxGeometry(),rotor:new T.BoxGeometry()};
   paintYardParts(T,theme,shapes);
   const paint=weathered(T,maps,true),masonry=weathered(T,maps,false);
   const glow=new T.MeshBasicMaterial({toneMapped:false});
@@ -694,15 +713,19 @@ function workshops(T,root,theme,palette,maps){
   const oil=0x283138,flint=0x65737b,ice=0xdce3e7,accent=palette[2];
   const rotors=[];let rotorMesh=null;
   const scratch=new T.Object3D();
-  function part(kind,color,x,y,z,w,h,d,yaw=0,roll=0,pitch=0){
+  function part(kind,color,x,y,z,w,h,d,yaw=0,roll=0,pitch=0,spin=0){
     if(!batches.has(kind))batches.set(kind,[]);
     scratch.position.set(x,y,z);scratch.scale.set(w,h,d);
-    scratch.rotation.set(pitch,yaw,roll,'YXZ');scratch.updateMatrix();
+    scratch.rotation.set(pitch,yaw,roll,'YXZ');
+    if(spin)scratch.rotateY(spin);
+    scratch.updateMatrix();
     batches.get(kind).push([scratch.matrix.clone(),new T.Color(color)]);
   }
   function build(){
     for(const [kind,items] of batches){
-      const mat=(kind==='slab'||kind==='cargo')?masonry:kind==='light'?glow:paint;
+      const mat=kind==='drum'&&theme==='relay'
+        ?new T.MeshStandardMaterial({vertexColors:true,roughness:.56,metalness:.13})
+        :(kind==='slab'||kind==='cargo')?masonry:kind==='light'?glow:paint;
       const mesh=new T.InstancedMesh(shapes[kind],mat,items.length);
       mesh.name='Works / '+kind;
       items.forEach(([m,color],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,color);});
@@ -915,11 +938,16 @@ function workshops(T,root,theme,palette,maps){
             box(oil,n*.81,height+.84,0,.062,.05,1.67);
           }
         }
-        for(let i=-2;i<=2;i++)box(flint,i*.17,t+.64,0,.048,.047,.64-.071*i);
-        drum(flint,0,t+.49,0,.09,1.03);
+        for(const i of [-2,-1,1,2])box(flint,i*.17,t+.64,0,.048,.047,.64-.071*i);
+        box(flint,0,t+.49,0,.09,1.03,.09);
         box(accent,0,t-.15,0,1.32,.26,1.35);
         part('light',0xff3304,x,h+t+1,z,.22,.26,.23);
-        for(const dir of [-1,1])part('drum',0xe6e4d6,x+dir*.75,h+t*.71,z,1.2,.26,1.2,0,dir*1.32);
+        // One rolled receiver per mast, facing out from a heavy clamp.
+        // The outer end of the cross-arm stops behind the bowl.
+        const dir=x<=0?1:-1,y=t*(.46+.084*v),span=1.91+.23*v;
+        box(oil,dir*.46,y,0,.89,.18,.16);
+        box(flint,dir*.49,y,0,.14,.24,1.29);
+        for(let i=0;i<3;i++)part('drum',0xffffff,x+dir*1.01,h+y,z,span,span,span,dir*.34,-dir*1.52,0,TAU*i/3);
         break;
       }
       case 'kilns':{
@@ -1292,7 +1320,7 @@ export function buildCampaignWorld(T,scene,plan,manager){
     field:fieldMap(T,rows,roofHeights,theme,size),
     worldUV:new T.Vector4(1/w,-1/h,-left/w,south/h)
   };
-  if(!interior(theme))root.add(makeSky(T,maps,air));
+  if(!interior(theme))root.add(makeSky(T,maps,air,size));
   root.add(makeFloor(T,ground,size,palette,maps,rows));
   const work=workshops(T,root,theme,palette,maps),clumps=[],forest=[];
   work.span(size,cells);
@@ -1360,7 +1388,8 @@ export function buildCampaignWorld(T,scene,plan,manager){
   work.build();
   const quiet=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion:reduce)').matches;
   let current=0,previousStatus='',disposed=false,initialized=false;
-  function update(_dt,_time,state){
+  let sampledAt=0,frozenAt=null,motionOffset=0;
+  function update(_dt,_time,state,reduced=quiet){
     const t=state?.station;
     const goal=t?stations.find(p=>Math.abs(p.x-t.x)<.4&&Math.abs(p.z-t.z)<.4):null;
     const active=goal?(goal.tile==='X'?4:Number(goal.tile)):current||1;
@@ -1370,7 +1399,13 @@ export function buildCampaignWorld(T,scene,plan,manager){
       current=active;previousStatus=key;
       for(const set of signs)set(active,statuses);
     }
-    const t0=(quiet?0:_time)||0;
+    const now=Number.isFinite(_time)?_time:0;
+    if(reduced)frozenAt??=sampledAt;
+    else if(frozenAt!=null){motionOffset+=Math.max(0,now-frozenAt);frozenAt=null}
+    sampledAt=now;
+    // Freeze the current visual pose; don't jump to the opening angle
+    // when an accessibility preference changes while the run is active.
+    const t0=Math.max(0,(frozenAt??now)-motionOffset);
     if(!initialized||maps.clock.value!==t0)work.animate(t0);
     initialized=true;maps.clock.value=t0;
   }

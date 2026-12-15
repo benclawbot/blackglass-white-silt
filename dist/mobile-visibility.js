@@ -33,13 +33,23 @@ function inView(b,j,planes){
 function solidWalls(T,mesh){
   const geo=mesh.geometry;
   if(geo.type!=='BoxGeometry'||geo.index?.count!==36||geo.drawRange.start!==0||geo.drawRange.count<36)return null;
-  const m=new T.Matrix4();
+  const m=new T.Matrix4(),all=gatherBounds(T,mesh);
+  // A single draw can contain both canted panels and solid square
+  // walls. Never use the empty space in a rotated panel's bounding box
+  // as a blocker. An excluded blocker remains a regular visible instance.
+  let length=0;
   for(let i=0;i<mesh.count;i++){
     mesh.getMatrixAt(i,m);m.premultiply(mesh.matrixWorld);
     const e=m.elements;
-    if(e[1]||e[2]||e[4]||e[6]||e[8]||e[9]||!(e[0]>0&&e[5]>0&&e[10]>0))return null;
+    if(e[1]||e[2]||e[4]||e[6]||e[8]||e[9]||!(e[0]>0&&e[5]>0&&e[10]>0))continue;
+    const k=i*6;
+    // A very thin slab has no interior after applying the inset.
+    if(all[k+3]-all[k]<=4*PAD||all[k+4]-all[k+1]<=4*PAD||all[k+5]-all[k+2]<=4*PAD)continue;
+    if(length!==k)all.copyWithin(length,k,k+6);
+    length+=6;
   }
-  const walls=gatherBounds(T,mesh);
+  if(!length)return null;
+  const walls=all.subarray(0,length);
   // gatherBounds expanded by PAD. Shrink past the original edges.
   for(let i=0;i<walls.length;i++)walls[i]+=i%6<3?2*PAD:-2*PAD;
   const cap=8,cones=Array.from({length:cap},()=>({}));
@@ -77,6 +87,7 @@ function solidWalls(T,mesh){
       add(i,2,p[14],p[12],p[13]);
       add(i,0,p[12],p[14],p[13]);
     }
+    return count>0;
   }
   // For each edge, use whichever endpoint makes the visible opening
   // narrowest. Testing just the centre or just the front can cut roofs
@@ -262,7 +273,7 @@ export function installMobileVisibility(T,scene,camera){
       chunks.push(staticBatch(T,obj));return;
     }
     if(!original&&!sector)return;
-    if(sector&&obj.isInstancedMesh&&obj.name==='Works / slab'){
+    if(obj.isInstancedMesh&&((sector&&obj.name==='Works / slab')||(original&&obj.name==='Wash / fixed masonry'))){
       walls=solidWalls(T,obj);
       const update=staticBatch(T,obj);
       chunks.push(planes=>update(planes));
@@ -368,7 +379,7 @@ export function installMobileVisibility(T,scene,camera){
     occluding=use;reflected=mirror;
     last.copy(clip);clipped=true;
     frustum.setFromProjectionMatrix(clip);
-    if(use)walls.project(eye,frustum.planes);
-    for(const update of chunks)update(frustum.planes,use?walls.behind:null,mirror?null:eye);
+    const hidden=use&&walls.project(eye,frustum.planes)?walls.behind:null;
+    for(const update of chunks)update(frustum.planes,hidden,mirror?null:eye);
   };
 }

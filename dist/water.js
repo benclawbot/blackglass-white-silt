@@ -17,7 +17,10 @@ export function installWater(T,scene,renderer,world){
  const refpos=new T.Vector3(), target=new T.Vector3(), cameraDir=new T.Vector3(), cameraUp=new T.Vector3();
  const rotation=new T.Matrix4(), q=new T.Vector4(), cv=new T.Vector4(), lastPos=new T.Vector3(Infinity,Infinity,Infinity), lastDir=new T.Vector3();
  const inside=new T.Vector3(),frustum=new T.Frustum();
- const footprint=new T.Sphere(pos,Math.hypot(sx,sz)+.045);
+ // A sphere around the rut projects almost a metre above the actual
+ // surface. Panning just above the water could therefore request a whole
+ // second scene after the last reflecting pixel had left the screen.
+ const footprint=new T.Box3(new T.Vector3(x-sx,y,z-sz),new T.Vector3(x+sx,y,z+sz)).expandByScalar(.012);
  const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.FrontSide,uniforms:{mirrorMap:{value:t.texture},mapCoord:{value:UV},clock:{value:0},mirrorReady:{value:0}},
  vertexShader:`uniform mat4 mapCoord;varying vec2 vP;varying vec3 vW;varying vec4 vProjected;
  void main(){vP=uv*2.-1.;vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vProjected=mapCoord*w;gl_Position=projectionMatrix*viewMatrix*w;}`,
@@ -113,7 +116,7 @@ export function installWater(T,scene,renderer,world){
   inside.copy(pos).project(camera);
   if(inside.z<-1||inside.z>1.2||Math.abs(inside.x)>1.43||Math.abs(inside.y)>1.50||camera.position.distanceToSquared(pos)>190)return;
   raw.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-  if(!frustum.setFromProjectionMatrix(raw).intersectsSphere(footprint))return;
+  if(!frustum.setFromProjectionMatrix(raw).intersectsBox(footprint))return;
   camera.getWorldDirection(cameraDir);
   const visibleFor=quiet?Infinity:mobile?.88:.56;
   if(now-last<(mobile?.145:.06)&&last>=0)return;

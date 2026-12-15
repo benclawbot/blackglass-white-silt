@@ -273,7 +273,7 @@ function createGraph(ctx,initialStrength){
   // Keep a direct path for orientation and accessibility. In critical
   // condition only, soften transients without muting their direction.
   const direct=volume(1,sum),fx=volume(1,direct),ambience=volume(1,sum);
-  let fatigue=0,hush;
+  let fatigue=0,hush,bedLevel=0,signalUntil=0;
   function condition(hp){
     const amount=smooth(.35,.08,hp);
     if(amount===fatigue)return;
@@ -302,13 +302,26 @@ function createGraph(ctx,initialStrength){
     }
     strength=amount;
     gainTo(dry.gain,1-strength,.017);gainTo(mic.gain,strength,.017);
-    if(!strength){
+    if(!strength&&now()>=signalUntil){
       ambience.gain.cancelScheduledValues(now());
       gainTo(ambience.gain,1,.023);
     }
   }
+  function signal(level,speed){
+    if(!clip('signal',level,0,speed,4))return;
+    // Keep both notes clear of wind and machinery, even on Field.
+    // The current bed gains are already known. Don't boost the bell,
+    // pump a quiet room, or run an analyser just to read those gains.
+    const amount=.62*smooth(.005,.14,bedLevel);
+    if(amount<.025)return;
+    const at=now(),gain=ambience.gain;
+    signalUntil=at+.14/speed;
+    gain.cancelScheduledValues(at);
+    gain.setTargetAtTime(1-amount,at,.005);
+    gain.setTargetAtTime(1,signalUntil,.108);
+  }
   function transient(){
-    if(!strength)return;
+    if(!strength||now()<signalUntil)return;
     const at=now(),gain=ambience.gain;
     // Fast attack and slower microphone gain recovery. Replace pending
     // releases on repeated transients instead of stacking timers.
@@ -398,7 +411,7 @@ function createGraph(ctx,initialStrength){
     // Keep extended location sounds in the room, not in the listener's
     // headphones. Copy the event position: task markers change on pickup.
     // UI taps, centred acknowledgements and short transients stay untouched.
-    if(origin&&range>.25&&src.buffer.duration/speed>=.6){
+    if(origin&&src.buffer.duration/speed>=.6){
       rec.place={x:origin.x,z:origin.z,pan:pos.pan,width:1-.57*blocked,
         ceiling:level,base:level/falloff(range)};
     }
@@ -406,6 +419,7 @@ function createGraph(ctx,initialStrength){
       voices.delete(rec);src.disconnect();filter?.disconnect();vol.disconnect();pos.disconnect();wash?.disconnect();
     };
     src.start(at);
+    return true;
   }
   function orient(p){
     // Use the existing voice set and ambience clock. No additional room
@@ -458,7 +472,8 @@ function createGraph(ctx,initialStrength){
     const at=now();
     if(ringing){
       fadeEnd=at+(hard?0:.026);
-      if(strength){
+      if(strength||signalUntil){
+        signalUntil=0;
         ambience.gain.cancelScheduledValues(at);
         gainTo(ambience.gain,1,.018);
       }
@@ -495,6 +510,7 @@ function createGraph(ctx,initialStrength){
     const gust=1+strength*(-.21+drive*(.81+.19*Math.sin(t*7.23)));
     const wet=(1-.75*indoors)*(.78+.36*front)*wind*gust;
     const tone=(.82+.31*front)*Math.pow(.117,indoors);
+    bedLevel=generator+.070*wet;
     gainTo(l.vol.gain,.072*wet*(1+sweep)*(1-.5*Math.max(0,opening)),.135);
     gainTo(r.vol.gain,.068*wet*(1-sweep)*(1+.5*Math.min(0,opening)),.16);
     placeBed(l.tone.frequency,5620*tone,.10);placeBed(r.tone.frequency,5090*tone,.10);
@@ -534,7 +550,7 @@ function createGraph(ctx,initialStrength){
     }else gain.setTargetAtTime(0,at,.008);
   }
   setBodycam(initialStrength);
-  return {clip,start,stop,beds,orient,audible,setBodycam,transient,condition};
+  return {clip,start,stop,beds,orient,audible,setBodycam,transient,condition,signal};
 }
 
 export function createSoundscape({muted=false,contextFactory=null,sector=null,open=null,onStatus=null}={}){
@@ -908,7 +924,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
     // Boarding on arrival can advance directly to 'exit' in the same
     // simulation tick. Give the arrival priority over a second receipt.
     if(prev.action==='lift'&&prev.countdown>0&&s.remaining===0){
-      clearSpace(.4);graph.clip('signal',.155,0,.73,4);
+      clearSpace(.4);graph.signal(.155,.73);
       return;
     }
     if(s.cleared>prev.cleared){
@@ -935,7 +951,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
     // caption or a wall-clock timeout. Muted frames consume the edges too.
     const heat=s.action==='heat'&&prev.progress<.5&&s.progress>=.5&&s.progress<=.85;
     const pulse=s.action==='pulse'&&s.windowOpen&&!prev.windowOpen;
-    if(heat||pulse){clearSpace(.32);graph.clip('signal',.159,0,heat?.86:1,4);return}
+    if(heat||pulse){clearSpace(.32);graph.signal(.159,heat?.86:1);return}
     if(s.action==='race'){
       const urgent=prev.countdown>2&&s.remaining<=2;
       if(urgent||(prev.countdown>5&&s.remaining<=5)){
@@ -961,14 +977,16 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
     }else return;
     clearSpace(.18);nextTick=elapsed+.24;
   }
-  function sectorAir(s,p){
+  function sectorAir(p){
     // These are occasional one-shots, never another continuous emitter.
     // First use the room's signature. Then cycle among its other sounds
     // without repeating the last one, localising nearby station sounds.
     const n=mix.accents.length;
     lastAccent=lastAccent<0?0:(lastAccent+1+Math.floor(Math.random()*(n-1)))%n;
     const key=mix.accents[lastAccent],side=nextAir%2<1?1:-1;
-    const at=s.station&&distance(s.station)<6?s.station:{x:p.x+3.9*side,z:p.z-2.1};
+    // A drip or wire hum belongs to the same machine, not the next
+    // destination just painted on the HUD after a successful interaction.
+    const at=localMotor&&distance(localMotor)<6.8?localMotor:{x:p.x+3.9*side,z:p.z-2.1};
     const rate=(resonance[key]?1:mix.rate+.22)*(.925+.15*Math.random());
     spatial(key,at,.053+mix.motor*.14,rate,1);
     nextAir=elapsed+7.4+3.4*Math.random();
@@ -1023,7 +1041,7 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
       movementSounds(remaining,focus);
       if(mix){
         sectorSounds(s,p);
-        if(elapsed>=nextAir&&!s.screen)sectorAir(s,p);
+        if(elapsed>=nextAir&&!s.screen)sectorAir(p);
       }else{castSounds(s,cast);setpieces(s)}
       // The sector intro is radio; station replies come from each room.
       // Numeric directions and timers are visual hints, not transmissions.

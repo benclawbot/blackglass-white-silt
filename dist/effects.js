@@ -116,8 +116,24 @@ void main(){
   gl_FragColor=vec4(gl_FragColor.rgb*a,luminous?0.:a);
 }`;
 
-export function createEffects(T,scene,world,{quiet=false,mobile=false,light=null}={}) {
-  const limit=quiet?16:mobile?64:112;
+// Presentation profiles use only the selected environment; stage labels
+// and motions never drive gameplay. Closed buildings have no low air gust.
+const climate={
+  relay:    {dust:'frost',wind:[1.82,.22],tint:[.52,.66,.86]},
+  pumps:    {dust:'silt'},
+  kilns:    {dust:'ash',wind:[1.17,-.21],tint:[.31,.23,.18]},
+  glass:    {dust:'silt'},
+  freight:  {dust:'silt',wind:[1.65,.36],tint:[.42,.40,.37]},
+  turbine:  {dust:'silt',wind:[1.78,.24],tint:[.50,.45,.37]},
+  reservoir:{dust:'frost',wind:[1.46,-.31],tint:[.47,.63,.88]},
+  archive:  {dust:'silt'},
+  lift:     {dust:'silt'},
+  beacon:   {dust:'silt',wind:[1.20,-.25],tint:[.52,.58,.62]}
+};
+
+export function createEffects(T,scene,world,{quiet=false,mobile=false,light=null,sector=null}={}) {
+  const limit=mobile?64:112,ambient=climate[sector];
+  let reduced=!!quiet;
   const g=new T.InstancedBufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute([-1,-1,0, 1,-1,0, 1,1,0, -1,1,0],3));
   g.setIndex([0,1,2,0,2,3]);
@@ -138,7 +154,7 @@ export function createEffects(T,scene,world,{quiet=false,mobile=false,light=null
   let count=0,seed=957024,driftIn=.43,windClock=0,disposed=false;
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   const range=(a,b)=>a+(b-a)*rand();
-  const spill=(!quiet&&light?.isPointLight)?light:null;
+  const spill=light?.isPointLight?light:null;
   const saved=spill?{position:spill.position.clone(),color:spill.color.clone(),intensity:spill.intensity,distance:spill.distance}:null;
   let spillTime=0,spillEnergy=0;
   const anchor=new T.Vector3();
@@ -153,12 +169,18 @@ export function createEffects(T,scene,world,{quiet=false,mobile=false,light=null
     restore();count=g.instanceCount=0;mesh.visible=false;
     seed=957024;driftIn=.43;windClock=0;
   }
+  function setQuiet(value){
+    const next=!!value;
+    if(next===reduced||disposed)return;
+    reduced=next;
+    reset(); // Remove queued motion and restore any active lighting pulse.
+  }
 
   // Low priority wind and footsteps never evict a contact. Under a burst,
   // recycle the faintest old cue, rather than growing the set of GPU objects.
   function put(k,x,y,z,w,h,angle,life,dx,dy,dz,bow,rgb,opacity,bias,priority=1){
     let idx=count;
-    if(count===limit){
+    if(count===(reduced?16:limit)){
       if(!priority)return;
       let high=-1;
       for(let i=0;i<count;i++){
@@ -183,7 +205,7 @@ export function createEffects(T,scene,world,{quiet=false,mobile=false,light=null
     if(!finite(y))return false;
     const power=clamp(strength),scale=.56+.44*power;
     const signal=kind==='signal',metal=kind==='metal',snow=kind==='snow',step=kind==='step';
-    if(quiet){
+    if(reduced){
       if(step)return false;
       put(MARK,x,y+.015,z,.19,.103,-.41,.36,0,0,0,0,metal?chalk:signal?amber:snow?frost:silt,.84*power,metal||signal?.38:.09);
       return true;
@@ -214,12 +236,12 @@ export function createEffects(T,scene,world,{quiet=false,mobile=false,light=null
     }
     // A low, spreading opaque skirt before the loose crystals settle.
     const s=(step?.38:1)*scale;
-    const pale=snow||(step&&Math.abs(x)>1.59);
-    const haze=pale?frost:silt;
+    const pale=snow||(step&&(ambient?ambient.dust==='frost':Math.abs(x)>1.59));
+    const haze=pale?frost:step&&ambient?.dust==='ash'?ash:silt;
     for(let i=0;i<(step?1:mobile?3:5);i++){
       put(CLOUD,x,y+.033,z,range(.22,.48)*s,range(.17,.37)*s,range(-.72,.72),
         range(.52,.93)*(step?.65:1),range(-.51,.67)*s,range(.12,.4)*s,
-        range(-.23,.23)*s,range(.05,.15)*s,i===0&&!pale?ash:haze,
+        range(-.23,.23)*s,range(.05,.15)*s,i===0&&!pale&&(!step||!ambient)?ash:haze,
         (step?.31:.435)*power,.041,step?0:1);
     }
     const n=step?2:mobile?7:12;
@@ -249,31 +271,48 @@ export function createEffects(T,scene,world,{quiet=false,mobile=false,light=null
         spill.intensity=1.51*spillEnergy*(1-spillTime/.145)**2;
       }
     }
-    if(!quiet&&viewer&&dt>0&&dt<.12){
+    if(!reduced&&viewer&&dt>0&&dt<.12&&(!ambient||ambient.wind)){
       windClock+=dt;
       if((driftIn-=dt)<=0){
         const wind=.5+.5*Math.sin(windClock*.99+Math.sin(windClock*.39));
         driftIn=range(.49,1.42)*(1.23-wind*.53);
-        // Authored exposure zones: the pass between the two big cuts
-        // gets the strongest flow. The motor room stays clear.
-        let nearest=null;
-        for(const z of [3,-7,-18,-27,-33,-47,-60,-66]){
-          const d=z-player.z;
-          if(d>8||d< -23||Math.abs(d)<3.2)continue;
-          const weight=rand()+Math.max(0,(17-Math.abs(d))*.046);
-          if(!nearest||weight>nearest.weight)nearest={z,weight};
-        }
-        if(nearest){
-          const base=nearest.z+range(-1.25,1.25),side=base<-37&&base> -44? -1 : (rand()<.72?-1:1);
-          const burst=mobile?2:3,extent=side===-1?1:-1;
+        if(ambient){
+          // Find a low pocket of wind in the visible district, not remotely
+          // on the original quarry centerline. Motion stays world-anchored.
+          const lead=range(4.2,9.2),side=range(-3.9,3.9),burst=mobile?2:3;
           for(let j=0;j<burst;j++){
-            const x=side*(range(1.93,3.52)+j*.17),z=base+range(-.36,.36);
+            const x=player.x+rz*lead+rx*(side+j*.17)+range(-.4,.4);
+            const z=player.z-rx*lead+rz*(side+j*.17)+range(-.4,.4);
+            if(world.open&&!world.open(x,z))continue;
             const h=world.ground(x,z);
-            if(!finite(h)||(world.open&&!world.open(x,z)))continue;
-            const localLight=Math.max(0,1-Math.min(Math.abs(z+14),Math.abs(z+58))/3.4);
-            const dye=[.52+localLight*.16,.66+localLight*.028,.86-localLight*.12];
-            put(SPINDRIFT,x,h+.055+j*.065,z,range(.89,1.46),range(.074,.20),
-              range(-.10,.10),range(1.48,2.14),extent*range(1.13,2.65),.035,range(-.36,.51),range(.02,.062),dye,.12+wind*.17,.006,0);
+            if(!finite(h))continue;
+            const [dx,dz]=ambient.wind;
+            put(SPINDRIFT,x,h+.055+j*.056,z,range(.83,1.28),range(.059,.145),
+              range(-.10,.10),range(1.35,1.95),dx*range(.75,1.25),.031,
+              dz*range(.75,1.25),range(.022,.055),ambient.tint,.095+wind*.135,.006,0);
+          }
+        }else{
+          // Authored exposure zones: the pass between the two big cuts
+          // gets the strongest flow. The motor room stays clear.
+          let nearest=null;
+          for(const z of [3,-7,-18,-27,-33,-47,-60,-66]){
+            const d=z-player.z;
+            if(d>8||d< -23||Math.abs(d)<3.2)continue;
+            const weight=rand()+Math.max(0,(17-Math.abs(d))*.046);
+            if(!nearest||weight>nearest.weight)nearest={z,weight};
+          }
+          if(nearest){
+            const base=nearest.z+range(-1.25,1.25),side=base<-37&&base> -44? -1 : (rand()<.72?-1:1);
+            const burst=mobile?2:3,extent=side===-1?1:-1;
+            for(let j=0;j<burst;j++){
+              const x=side*(range(1.93,3.52)+j*.17),z=base+range(-.36,.36);
+              const h=world.ground(x,z);
+              if(!finite(h)||(world.open&&!world.open(x,z)))continue;
+              const localLight=Math.max(0,1-Math.min(Math.abs(z+14),Math.abs(z+58))/3.4);
+              const dye=[.52+localLight*.16,.66+localLight*.028,.86-localLight*.12];
+              put(SPINDRIFT,x,h+.055+j*.065,z,range(.89,1.46),range(.074,.20),
+                range(-.10,.10),range(1.48,2.14),extent*range(1.13,2.65),.035,range(-.36,.51),range(.02,.062),dye,.12+wind*.17,.006,0);
+            }
           }
         }
       }
@@ -315,5 +354,5 @@ export function createEffects(T,scene,world,{quiet=false,mobile=false,light=null
     if(disposed)return;
     reset();disposed=true;scene.remove(mesh);g.dispose();mat.dispose();grain.dispose();
   }
-  return {emit,update,reset,dispose};
+  return {emit,update,reset,setQuiet,dispose};
 }
