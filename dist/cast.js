@@ -1236,6 +1236,10 @@ export function createCast(T,scene){
       }
     }
     h.wait=Math.max(-dt,h.wait-dt);
+    // A pause between steps was booked at the old speed. Release it
+    // when a slow walker turns or speeds up again, before either leg
+    // runs out of reach and has to take the entire step in one frame.
+    if(!h.air&&(pace>.76||Math.abs(h.spin)>1.8)&&h.wait>0)h.wait=0;
     if(pick&&!h.air&&h.wait<=0&&!dead&&dt>0){
       const f=h.air=pick;
       const span=(fast?.75:heavy?.692:.725)*(1+.019*j)*(1-.27*Math.abs(lateral));
@@ -1255,7 +1259,11 @@ export function createCast(T,scene){
       f.duration=Math.min(f.duration,cadence*.92);
       const elapsed=Math.min(dt,-h.wait);
       f.lead=Math.min(.346/rate,period*.55);
-      f.x0=f.x;f.z0=f.z;f.yaw0=f.yaw;
+      f.x0=f.x;f.z0=f.z;
+      // Start at the actual toe angle, not a stale plant from before
+      // the turn. Keep the entire swing in the continuous root frame.
+      f.yaw0=h.angle+clamp(wrap(f.yaw-h.angle),-1.02,1.02);
+      f.targetYaw=footAngle;
       f.goalX=f.restX+h.vx*(f.duration-elapsed+f.lead);
       f.goalZ=f.restZ+h.vz*(f.duration-elapsed+f.lead);
       f.height=clamp(.019+.041*rate+(fast?.027:heavy?-.008:0),.031,.179);
@@ -1275,11 +1283,18 @@ export function createCast(T,scene){
         const support=h.feet[f.s===1?0:1];
         const x=support.x-a.x-tx*support.s*.093,z=support.z-a.z+tz*support.s*.093;
         const cross=(x*dz-z*dx)/distance;
-        const safe=.345-.024*fall(-support.s*lateral,.42,.98)*moving;
+        // A trailing shoe cannot pass through the leading shoe.
+        // Finish that short gather early, leaving time to swing the
+        // other leg before both ankles are behind the hips.
+        const across=support.s*lateral;
+        const safe=.345-moving*(.024*fall(-across,.42,.98)+.211*fall(across,.49,.96));
         room=(x*dx+z*dz)/distance+Math.sqrt(Math.max(0,safe*safe-cross*cross));
         if(room<distance*.48)room=0;
       }
-      const advance=Math.max(dt/f.duration,distance/f.budget,(1-f.t)*distance/(room+distance));
+      // Even when the predicted room is zero, spend at least ~120 ms
+      // in the swing. A full phase jump would erase the airborne pose.
+      const advance=Math.min(dt*8.4,Math.max(dt/f.duration,distance/f.budget,
+        (1-f.t)*distance/(room+distance)));
       const t=f.t=clamp(f.t+advance);
       const u=ease(t),remain=Math.min(f.duration*(1-t),room/Math.max(.3,pace))+f.lead;
       // Finish a stride into a stable contact, not a moving target.
@@ -1289,7 +1304,10 @@ export function createCast(T,scene){
       const arch=4*t*(1-t), sweep=f.s*arch*arch*(fast?.049:.033);
       f.x=mix(f.x0,f.goalX,u)+tx*sweep;
       f.z=mix(f.z0,f.goalZ,u)-tz*sweep;
-      f.yaw=f.yaw0+u*wrap(footAngle-f.yaw0);
+      // Settle the toe just before contact. A reversed turn must
+      // not rotate the foot by the full new lead at touchdown.
+      f.targetYaw=mix(f.targetYaw,footAngle,(1-Math.exp(-dt*32))*(1-fall(t,.67,1)));
+      f.yaw=mix(f.yaw0,f.targetYaw,u);
       // Leave a lane for the planted shoe when side stepping. Solve while
       // the other foot is off the ground, before limiting the leg's reach.
       const support=h.feet[f.s===1?0:1];
@@ -1572,10 +1590,17 @@ export function createCast(T,scene){
       const centered=clamp(((pos.x-left.hx)*acrossX+(pos.z-left.hz)*acrossZ)/Math.max(.01,spread),-.2,1.2);
       const balance=clamp(toward-centered,-.14,.14)*fall(span,.43,.71)*(1-falling);
       pos.x+=acrossX*balance;pos.z+=acrossZ*balance;
+      // Shift weight over the supporting leg during a lateral gather.
+      // The raised knee has more room. Respect at least half the span
+      // so the two feet never pull the pelvis in opposite directions.
+      const gatherLoad=fall(Math.abs(side)+.55*Math.abs(h.cruiseX),.09,.48);
       for(const f of h.feet){
         const x=f.hx-pos.x,z=f.hz-pos.z,dist=Math.hypot(x,z);
-        if(dist>.37&&span<.6){
-          const pull=Math.min(.11,dist-.37)*(1-fall(span,.4,.6))*(1-f.arc)*(1-falling)/dist;
+        if(dist>.326){
+          const free=Math.max(.326+.106*f.arc,.5*span+.018);
+          const shift=Math.min(.11,Math.max(0,dist-.37))*(1-fall(span,.4,.6))*(1-f.arc);
+          const assist=Math.min(.205,Math.max(0,dist-free));
+          const pull=mix(shift,assist,gatherLoad)*(1-falling)/dist;
           pos.x+=x*pull;pos.z+=z*pull;
         }
       }

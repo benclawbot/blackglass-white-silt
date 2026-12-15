@@ -458,3 +458,22 @@ mission rules, collision and controls are retained.
 - The Wash skips fully hidden masonry and avoids drawing a mirror when its
   puddle is fully outside the frame. Matched software rendering and input
   tests do not establish physical phone FPS.
+
+## V33: Cage Nine comes to life
+
+[Build brief](docs/V33-BUILD-BRIEF.md). White Silt remains solo. Objective
+timings, checkpoint rules, gate logic and walkable layout are unchanged.
+
+- Cage Nine has a recessed wheel, paired cable lines and a more legible
+  suspended carriage. Its lower bell and the hoist sound follow the
+  existing call, travel and arrival rather than a generic room cue.
+- Pausing releases captured touches. Rotation drops stale gesture
+  coordinates, not keyboard state, and a new touch after Resume still
+  works. An interrupted contact no longer commits a buffered tap.
+- Compact controls and station timing are easier to read and use at
+  short screen heights. Focused station actions support ordinary keyboard
+  activation as well as the existing control.
+- Crew steps and pivots are smoother during repeated pacing. The renderer
+  leaves less unused construction data in memory and retains the buffers
+  it needs after graphics recovery.
+- Software rendering and input verification do not measure Android FPS.

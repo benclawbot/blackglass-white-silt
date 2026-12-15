@@ -101,7 +101,7 @@ function previewChapter(){
  const record=best[entry?.id||'field'];
  if(record)badge.push('Best '+routeClock(record));
  if(sessionOnly)badge.push('This session only');
- text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V32');
+ text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V33');
  const named=different||!!entry;
  const [firstLine,...rest]=named?info.name.toUpperCase().split(' '):['WHITE','SILT'];
  text('headline',firstLine);text('headlineTail',rest.join(' '));
@@ -346,7 +346,8 @@ function settings(open){
 }
 $('optionsToggle').addEventListener('click',()=>{
  settings($('optionsBody').hidden);
- $('optionsToggle').focus?.({preventScroll:true});
+ $('optionsToggle').focus?.();
+ $('optionsToggle').scrollIntoView?.({block:'nearest'});
 });
 motionPref.addEventListener?.('change',event=>{
  quiet=event.matches;rig.reset();syncPresentation();
@@ -356,10 +357,14 @@ motionPref.addEventListener?.('change',event=>{
 syncPresentation();syncFocus();
 const renderBudget = createRenderBudget();
 let mobileEdges=null, edgeBudget=null;
-let staticSlate=null, slateExposure, lastTitleFrame=-Infinity, resizePending=false;
+let staticSlate=null, slateExposure, lastTitleFrame=-Infinity, resizePending=false,touchLayout=null;
 // Mobile browsers can emit several intermediate sizes in one rotation.
 // Commit only the final geometry and preset at the next animation frame.
 function queueResize(){resizePending=true}
+const orientation=(w,h)=>w===h?null:w<h?'portrait':'landscape';
+function rebaseTouchLayout(){
+ if(mobile)touchLayout=orientation(innerWidth,innerHeight)??touchLayout;
+}
 function qualityChanged(){staticSlate=null;capturePressure.reset();queueResize()}
 const graphics = createGraphicsControls({get:$,host:window,doc:document,mobile,budget:renderBudget,resize:qualityChanged});
 function zoomSize(){
@@ -367,6 +372,14 @@ function zoomSize(){
  const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight);
  const pending=resizePending;resizePending=false;
  if(!renderBudget.resize(renderer,devicePixelRatio||1,w,h,mobile))return;
+ if(mobile&&w!==h){
+  const layout=orientation(w,h);
+  // Gesture origins are screen coordinates. A different orientation is
+  // a different surface, but neither a same-orientation resize nor a
+  // resolution-only adjustment should release fingers on the controls.
+  if(mode==='play'&&touchLayout&&touchLayout!==layout)clearPointers();
+  touchLayout=layout;
+ }
  staticSlate=null;
  edgeBudget?.reset();
  if(pending){renderBudget.reset();capturePressure.rebase();graphics.resetMeter();}
@@ -398,10 +411,19 @@ if(mobile){
 function aim(dx,dy,scale=1){
  player.heading-=dx*.0029*scale;player.tilt=clamp(player.tilt-dy*.00265*scale,-1.22,1.09);
 }
-function clearInput(){
- input.keys.clear();input.move=input.look=input.shoot=input.use=null;
+function clearPointers(){
+ const ownership=[[$('stick'),input.move?.id],[canvasHost,input.look?.id],
+  [$('fire'),input.shoot?.id],[$('use'),input.use]];
+ input.move=input.look=input.shoot=input.use=null;
  input.mx=input.my=0;input.fire=input.working=input.useEdge=false;input.fireEdge=0;focusMouse=null;focusButton=false;syncFocus();
  const s=$('stick').querySelector('i');s.style.transform='translate(-50%,-50%)';$('fire').classList.remove('held');
+ // Clear logical ownership first: release can synchronously send another
+ // event on a view the simulation has already left.
+ for(const [node,id] of ownership)
+  if(id!=null)try{if(node.hasPointerCapture?.(id))node.releasePointerCapture?.(id)}catch{}
+}
+function clearInput(){
+ input.keys.clear();clearPointers();
 }
 function lockLook(event){
  if(event?.pointerType==="touch" || event?.pointerType==="pen" || !canvasHost.requestPointerLock)return;
@@ -427,7 +449,8 @@ function objectiveCopy(s){
 let readingLive=false,turnLive=false,lastNotice='';
 function stationSpeech(s){
  const turning=s.action==='align'&&Number.isFinite(s.alignment);
- const reading=turning||s.action==='still'&&s.objective.startsWith('Settling');
+ const timed=(s.action==='race'||s.action==='lift')&&s.remaining>0;
+ const reading=turning||timed||s.action==='still'&&s.objective.startsWith('Settling');
  if(reading!==readingLive){
   readingLive=reading;
   $('objective').setAttribute('aria-live',reading?'off':'polite');
@@ -436,7 +459,13 @@ function stationSpeech(s){
   turnLive=turning;
   $('radio').setAttribute('aria-live',turning?'off':'polite');
  }
- const notice=turning?(Math.abs(s.alignment)<.22?'Reflection aligned. Stay still.':
+ // Timed legs can run for forty seconds. Keep the label and a few
+ // meaningful thresholds audible, rather than queuing every second.
+ const seconds=timed?Math.ceil(s.remaining-1e-7):0;
+ const mark=seconds<=3?3:seconds<=5?5:seconds<=10?10:0;
+ const notice=timed?s.objective.split(' · ')[0]+(mark?' · '+mark+' seconds or less.':'. Timer running.'):
+  s.action==='pulse'&&s.prompt==='TAP · NOW'?'Tap now.':
+  turning?(Math.abs(s.alignment)<.22?'Reflection aligned. Stay still.':
   s.alignment>0?'Drag left to align.':'Drag right to align.'):reading?'Reading in progress. Stay still.':'';
  if(notice!==lastNotice){lastNotice=notice;text('stationSpeech',notice)}
 }
@@ -489,7 +518,7 @@ function begin(checkpoint=false,event){
  const s=mission.state.spawn;player.x=s.x;player.z=s.z;player.heading=s.heading??0;player.tilt=0;player.h=sceneWorld.ground(player.x,player.z)+1.54;
  energy=8;cooldown=reloading=kicked=hitFlash=harm=0;
  gait=lean=beat=followYaw=followPitch=dustStep=0;impactFrom=null;fx.reset();
- headYaw=player.heading;headPitch=player.tilt;mode='play';
+ headYaw=player.heading;headPitch=player.tilt;mode='play';rebaseTouchLayout();
  previousGround=null;travelSpeed=0;worldFlashUntil=-1;lensDamage=0;stepPulse=false;recordSecond=-1;rig.reset();syncPresentation();
  runLog.start(player,prior);recentCall='';callSection=-1;
  cast.reset();cover.hidden=end.hidden=true;hud.hidden=false;
@@ -576,7 +605,7 @@ function slate(next){
 }
 function resume(event){
  if(mode!=='pause'||document.hidden)return;
- settings(false);graphics.resetMeter();mode='play';syncPresentation();
+ settings(false);graphics.resetMeter();mode='play';rebaseTouchLayout();syncPresentation();
  const state=mission.state;
  shownObjective='';
  updateReadout(state,bearing(state.target,state.routeDistance,state.alignment),'',energy,reloading>0);
@@ -778,18 +807,36 @@ let actionLabel='',actionPercent=-1,actionReady=false;
 function updateAction(s){
  const prompt=s.prompt||'',button=$('use');
  if(!prompt){
-  if(!button.hidden)button.hidden=true;
+  if(!button.hidden){
+   endStationHold();button.hidden=true;
+   $('stationMeter').hidden=true;
+  }
   actionLabel='';actionPercent=-1;actionReady=false;
   return;
  }
- const percent=Math.round(clamp(s.progress||0,0,1)*100);
- const available=prompt==='RELEASE'||s.windowOpen===true;
+ // Never round up to the release band early, or show a full bar for an
+ // unfinished action. Pulse assist is a hold even during a tap window.
+ const percent=Math.floor(clamp(s.progress||0,0,1)*100);
+ const available=prompt==='RELEASE'||(s.action==='pulse'?prompt==='TAP · NOW':s.windowOpen===true);
  if(actionLabel===prompt&&percent===actionPercent&&actionReady===available)return;
+ if(actionLabel!==prompt){
+  const label=prompt.startsWith('WAIT ·')?'Wait for NOW or hold to sync':prompt;
+  if(!label.startsWith('Wait for')||!actionLabel.startsWith('WAIT ·'))button.setAttribute('aria-label',label+(mobile?'':' · E'));
+ }
  actionLabel=prompt;actionPercent=percent;actionReady=available;
  button.hidden=false;
  button.style.setProperty?.('--completion',percent+'%');
  button.classList.toggle('ready',available);
  text('use',prompt+(mobile?'':' · E')+(percent>0&&percent<100?' '+percent+'%':''));
+ // The thumb covers the button. Keep a second, stationary readout by
+ // the objective, including the kiln release band before a hold begins.
+ const meter=$('stationMeter'),heat=s.action==='heat';
+ meter.hidden=!(heat||percent>0);
+ if(meter.hidden)return;
+ meter.classList.toggle('heat',heat);
+ meter.classList.toggle('ready',available);
+ $('stationFill').style.transform='scaleX('+percent/100+')';
+ text('stationAmount',prompt==='LET GO'?prompt:available?'RELEASE':percent+'%');
 }
 function update(ts){
  requestAnimationFrame(update);
@@ -826,7 +873,7 @@ function update(ts){
   input.fireEdge=Math.max(0,input.fireEdge-dt);
   if((input.fire||input.fireEdge>0||input.keys.has('KeyF'))&&activate())input.fireEdge=0;
   const s=mission.state,before=s.hp;
-  mission.tick(dt,{x:player.x,z:player.z,heading:player.heading,halfFov:Math.atan(Math.tan(baseFov*Math.PI/360)*camera.aspect)},input.working||input.useEdge||input.keys.has('KeyE'));
+  mission.tick(dt,{x:player.x,z:player.z,heading:player.heading,halfFov:Math.atan(Math.tan(baseFov*Math.PI/360)*camera.aspect)},input.working||input.useEdge||input.keys.has('KeyE')||input.keys.has('StationControl'));
   input.useEdge=false;
   // Pulse windows and release cues can be shorter than a three-frame HUD tick.
   updateAction(s);
@@ -928,6 +975,21 @@ $('fire').addEventListener('pointerdown',e=>{
  if(!claim(e,input.shoot))return;
  input.fire=true;input.fireEdge=.19;input.shoot={id:e.pointerId,x:e.clientX,y:e.clientY};$('fire').classList.add('held');
 });
+// Focused station controls honor normal keyboard holds. Do not synthesize
+// a second click on release, consume unrelated keys, or hold across a blur.
+let stationKey='';
+$('use').addEventListener('keydown',e=>{
+ if(mode!=='play'||$('use').hidden||e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey)return;
+ if(e.code!=='Space'&&e.code!=='Enter'&&e.code!=='NumpadEnter')return;
+ e.preventDefault();
+ if(e.repeat||input.keys.has('StationControl'))return;
+ stationKey=e.code;input.keys.add('StationControl');input.useEdge=true;
+});
+function endStationHold(){stationKey='';input.keys.delete('StationControl')}
+$('use').addEventListener('blur',endStationHold);
+$('use').addEventListener('keyup',e=>{
+ if(e.code===stationKey){e.preventDefault();endStationHold()}
+});
 $('use').addEventListener('pointerdown',e=>{
  if($('use').hidden||!claim(e,input.use))return;
  input.use=e.pointerId;input.working=input.useEdge=true;
@@ -941,12 +1003,18 @@ window.addEventListener('pointermove',e=>{
  }
 });
 function released(e){
- const p=e.pointerId;
+ const p=e.pointerId,lost=e.type==='lostpointercapture',canceled=lost||e.type==='pointercancel';
+ const ownedLook=input.look?.id===p;
  if(focusMouse===p&&(e.type!=='pointerup'||e.button===2))focusMouse=null;
  if(input.move?.id===p){input.move=null;input.mx=input.my=0;$('stick').querySelector('i').style.transform='translate(-50%,-50%)'}
- if(input.look?.id===p&&(e.pointerType!=='mouse'||e.type!=='pointerup'||(e.button==null||e.button===0)))input.look=null;
- if(input.shoot?.id===p||(!input.shoot&&e.pointerType==='mouse'&&(e.type!=='pointerup'||(e.button==null||e.button===0)))){input.fire=false;input.shoot=null;if(e.type==='pointercancel')input.fireEdge=0;$('fire').classList.remove('held')}
- if(input.use===p){input.use=null;input.working=false;if(e.type==='pointercancel')input.useEdge=false}
+ if(ownedLook&&(e.pointerType!=='mouse'||canceled||e.button==null||e.button===0))input.look=null;
+ // A successful pointerup is followed by an implicit capture release.
+ // Only cancel the buffered tap if the revoked capture was still live.
+ const directMouse=!input.shoot&&e.pointerType==='mouse'&&(lost?ownedLook:canceled||e.button==null||e.button===0);
+ if(input.shoot?.id===p||directMouse){
+  input.fire=false;input.shoot=null;if(canceled)input.fireEdge=0;$('fire').classList.remove('held');
+ }
+ if(input.use===p){input.use=null;input.working=false;if(canceled)input.useEdge=false}
 }
 window.addEventListener('pointerup',released);window.addEventListener('pointercancel',released);window.addEventListener('lostpointercapture',released);
 // Pointer Events emits only a single pointerup at the END of a mouse chord.

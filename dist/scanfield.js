@@ -35,31 +35,18 @@ async function buildScans(T,scene,world,loader){
   const view=new DataView(data);
   const count=view.getUint32(0,true),num=view.getUint32(4,true);
   if(count!==5001||num!==24300||8+count*34+num*2!==data.byteLength)fail(Error('Unexpected outcrop layout'));
-  const uv=new T.BufferAttribute(new Uint16Array(data,8,count*2),2,true);
+  // Keep only the packed streams used by all three cuts. A view of the
+  // download pins all three encoded position/normal sets after unpacking,
+  // including when mobile gives each cut a private index for clipping.
+  const uv=new T.BufferAttribute(new Uint16Array(data,8,count*2).slice(),2,true);
   const indices=new Uint16Array(data,8+count*4,num);
   // A partial or stale optional payload must not reach drawElements.
   for(const index of indices)if(index>=count)fail(Error('Invalid outcrop index'));
-  const index=new T.BufferAttribute(indices,1);
+  const index=new T.BufferAttribute(indices.slice(),1);
   map.colorSpace=T.SRGBColorSpace;
   map.flipY=normalMap.flipY=false;map.anisotropy=normalMap.anisotropy=4;
   const mat=new T.MeshStandardMaterial({map,normalMap,normalScale:new T.Vector2(.71,.71),emissive:0x0e1013,roughness:.84});
-  mat.customProgramCacheKey=()=> 'white-silt/scan-v1';
-  mat.onBeforeCompile=shader=>{
-    shader.vertexShader='attribute float contact; varying float relief; varying vec3 cut;\n'+shader.vertexShader
-      .replace('#include <begin_vertex>','#include <begin_vertex>\n relief=contact;cut=position;');
-    shader.fragmentShader='varying float relief; varying vec3 cut;\n'+shader.fragmentShader
-      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-        vec3 facing=(vec4(normal,0.)*viewMatrix).xyz;
-        vec3 bedrock=diffuseColor.rgb;
-        float micro=dot(bedrock,vec3(.30,.55,.15));
-        float height=smoothstep(.12,3.5,cut.y+.43*sin(2.5*cut.z+cut.y));
-        float ice=smoothstep(.435,.86,facing.y*.73+height*.22+micro*.98);
-        vec3 shale=bedrock*vec3(.625,.672,.72);
-        vec3 rime=vec3(.375,.428,.496)*(.69+1.29*micro);
-        diffuseColor.rgb=mix(shale,rime,ice)*mix(.42,1.,relief);
-        roughnessFactor=mix(.73,.92,ice);
-      `);
-  };
+  configureCut(mat);
   let cursor=8+count*4+num*2;
   const group=new T.Group(); group.name='Inlet • water-cut outcrops';
   for(let face=0;face<3;face++){
@@ -93,4 +80,26 @@ async function buildScans(T,scene,world,loader){
   }
   scene.add(group);
   return group;
+}
+
+// The compile hook lives as long as the material. Keep it outside the
+// decoder's scope so it cannot retain the original response or results.
+function configureCut(mat){
+  mat.customProgramCacheKey=()=> 'white-silt/scan-v1';
+  mat.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute float contact; varying float relief; varying vec3 cut;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\n relief=contact;cut=position;');
+    shader.fragmentShader='varying float relief; varying vec3 cut;\n'+shader.fragmentShader
+      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        vec3 facing=(vec4(normal,0.)*viewMatrix).xyz;
+        vec3 bedrock=diffuseColor.rgb;
+        float micro=dot(bedrock,vec3(.30,.55,.15));
+        float height=smoothstep(.12,3.5,cut.y+.43*sin(2.5*cut.z+cut.y));
+        float ice=smoothstep(.435,.86,facing.y*.73+height*.22+micro*.98);
+        vec3 shale=bedrock*vec3(.625,.672,.72);
+        vec3 rime=vec3(.375,.428,.496)*(.69+1.29*micro);
+        diffuseColor.rgb=mix(shale,rime,ice)*mix(.42,1.,relief);
+        roughnessFactor=mix(.73,.92,ice);
+      `);
+  };
 }

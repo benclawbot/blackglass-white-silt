@@ -51,11 +51,16 @@ test('Vitals use current health, recover after low health and never display a ca
  state.hp=50;show();assert.equal($('vitals').classes.has('critical'),false);
  assert.equal($('health')['aria-label'],'Health 100%');assert.equal($('capacity').hidden,false);assert.equal($('rounds').textContent,'08');
 });
-test('The action availability color follows the current window at an unchanged label and progress',()=>{
- const classes=new Set(),button={hidden:true,classList:{toggle:(name,on)=>on?classes.add(name):classes.delete(name)},style:{}};
- const ctx=vm.createContext({$:()=>button,text:(_,text)=>{button.textContent=text},mobile:true,clamp:(n,min,max)=>Math.max(min,Math.min(max,n))});
+function interaction(){
+ const {$}=fixture();
+ $('use').hidden=true;
+ const ctx=vm.createContext({$,endStationHold(){},text:(id,text)=>{$(id).textContent=text},mobile:true,clamp:(n,min,max)=>Math.max(min,Math.min(max,n))});
  const code=source.slice(source.indexOf("let actionLabel="),source.indexOf('function update(ts)'));
  const update=vm.runInContext(code+'\nupdateAction',ctx);
+ return {$,button:$('use'),classes:$('use').classes,update};
+}
+test('The action availability color follows the current window at an unchanged label and progress',()=>{
+ const {button,classes,update}=interaction();
  const state={prompt:'HOLD',progress:.5,windowOpen:false};
  update(state);assert.equal(button.hidden,false);assert.equal(button.textContent,'HOLD 50%');assert.ok(!classes.has('ready'));
  state.windowOpen=true;update(state);assert.ok(classes.has('ready'));
@@ -94,4 +99,44 @@ test('alignment and settling announce useful changes, not live degrees or frame-
  assert.equal($('bearing').textContent,'HERE');assert.equal(writes,4);
  Object.assign(state,{action:'exit',stationId:'X',objective:'Exit'});show();
  assert.equal($('objective')['aria-live'],'polite');assert.equal(current,'');assert.equal(writes,5);
+});
+
+test('the stationary kiln meter never rounds up to a release or full hold early',()=>{
+ const {$,button,update}=interaction(),meter=$('stationMeter');
+ const s={action:'heat',prompt:'HOLD · Heat',progress:0};update(s);
+ assert.equal(meter.hidden,false);assert.ok(meter.classes.has('heat'));
+ s.progress=.4999;update(s);
+ assert.equal($('stationAmount').textContent,'49%');assert.equal($('stationFill').style.transform,'scaleX(0.49)');
+ assert.equal(button['aria-label'],'HOLD · Heat');assert.ok(!meter.classes.has('ready'));
+ s.progress=.5;s.prompt='RELEASE';update(s);
+ assert.ok(meter.classes.has('ready'));assert.equal($('stationAmount').textContent,'RELEASE');
+ s.progress=0;s.prompt='LET GO';update(s);assert.equal($('stationAmount').textContent,'LET GO');
+ s.prompt='';update(s);assert.equal(meter.hidden,true);assert.equal(button.hidden,true);
+ Object.assign(s,{action:'hold',prompt:'HOLD · Activate',progress:.9999});update(s);
+ assert.equal($('stationAmount').textContent,'99%');assert.ok(!meter.classes.has('heat'));
+});
+
+test('a running pulse hold stays a hold, not a second tap or a release cue',()=>{
+ const {$,button,classes,update}=interaction();
+ const s={action:'pulse',windowOpen:false,prompt:'WAIT · 1.2s',progress:0};
+ update(s);const label=button['aria-label'];assert.match(label,/hold to sync/);
+ s.prompt='WAIT · 0.1s';update(s);assert.equal(button['aria-label'],label);
+ s.prompt='TAP · NOW';s.windowOpen=true;update(s);assert.ok(classes.has('ready'));
+ s.prompt='HOLD · Assist';s.progress=.75;update(s);
+ assert.ok(!classes.has('ready'));assert.equal($('stationAmount').textContent,'75%');
+});
+
+test('timed objectives speak milestones rather than narrating forty separate ticks',()=>{
+ const {$,state,show}=fixture(),spoken=[];
+ Object.defineProperty($('stationSpeech'),'textContent',{get:()=>spoken.at(-1),set:value=>spoken.push(value)});
+ state.stage='sector';state.action='lift';
+ for(let i=40;i>0;i--){
+  state.objective='Cage · '+i+'s';state.remaining=i;show();
+  assert.equal($('objective').textContent,state.objective);
+  assert.equal($('objective')['aria-live'],'off');
+ }
+ assert.deepEqual(spoken,['Cage. Timer running.','Cage · 10 seconds or less.','Cage · 5 seconds or less.','Cage · 3 seconds or less.']);
+ state.remaining=0;state.objective='Board at 03';show();
+ assert.equal($('objective')['aria-live'],'polite');
+ state.action='pulse';state.prompt='TAP · NOW';show();assert.equal(spoken.at(-1),'Tap now.');
 });

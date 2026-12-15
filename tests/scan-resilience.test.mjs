@@ -50,3 +50,22 @@ test('Malformed optional indices are rejected before geometry or ambient stamps 
  assert.equal(f.counts().disposed,2);
  assert.equal(f.counts().stamps,0);
 });
+
+test('outcrop geometry keeps one shared UV/index stream without pinning the decoded transport packet',async()=>{
+ const f=setup(),packet=meshAsset();
+ const group=await installScans(f.T,f.scene,f.world,async()=>packet);
+ const {index,attributes:{uv}}=group.children[0].geometry;
+ assert.equal(uv.array.buffer.byteLength,5001*4);
+ assert.equal(index.array.buffer.byteLength,24300*2);
+ assert.notEqual(uv.array.buffer,packet);
+ assert.notEqual(index.array.buffer,packet);
+ for(const {geometry} of group.children){
+   assert.equal(geometry.index,index);assert.equal(geometry.attributes.uv,uv);
+ }
+ const expectedUV=new Uint16Array(packet,8,5001*2).slice();
+ const expectedIndex=new Uint16Array(packet,8+5001*4,24300).slice();
+ // A fresh GPU upload on restore must not depend on the original response.
+ structuredClone(packet,{transfer:[packet]});
+ assert.equal(packet.byteLength,0);
+ assert.deepEqual(uv.array,expectedUV);assert.deepEqual(index.array,expectedIndex);
+});

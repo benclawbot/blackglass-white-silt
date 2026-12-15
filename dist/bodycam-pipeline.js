@@ -16,9 +16,18 @@ export function captureFov(base,aspect,strength,focus,sprint,fallback=false){
 
 export function createCapturePressure(mobile=false){
   let tier=2,sum=0,count=0,bad=0,good=0,expensive=0;
+  // Probe each step separately. A fast Lite view alone doesn't prove
+  // the phone can afford a new framebuffer copy every frame. Back off
+  // only after a promoted tier fails, and retry even after repeated dips.
+  const wait=mobile?22:12,penalty=[0,1,1];
+  let trial=0;
   // Interrupted frames are not samples, nor evidence of recovered headroom.
-  function rebase(){sum=count=bad=good=expensive=0;}
-  function reset(){tier=2;rebase();}
+  function rebase(){sum=count=bad=good=expensive=trial=0;}
+  function reset(){tier=2;penalty[1]=penalty[2]=1;rebase();}
+  function stepDown(next){
+    if(trial>0)penalty[tier]=Math.min(4,penalty[tier]*2);
+    tier=next;rebase();
+  }
   function sample(ms){
     if(!Number.isFinite(ms)||ms<2)return tier;
     if(ms>160&&!mobile)return tier;
@@ -31,19 +40,17 @@ export function createCapturePressure(mobile=false){
     if(avg>(mobile?1000/55:19.1)){bad++;good=0}
     else if(avg<16.95){good++;bad=0}
     else{bad=good=0}
-    if(bad>=2){
-      tier=mobile&&avg>33?0:Math.max(0,tier-1);bad=0;
+    if(bad>=2)stepDown(mobile&&avg>33?0:Math.max(0,tier-1));
+    else if(trial>0&&--trial===0)penalty[tier]=1;
+    if(tier<2&&good>=wait*penalty[tier+1]){
+      tier++;rebase();trial=6;
     }
-    // Don't probe the costly tier during a scene where full capture is slow.
-    if(good>=(mobile?22:12)){tier=Math.min(2,tier+1);good=0}
     return tier;
   }
   function overhead(ratio){
     if(!Number.isFinite(ratio))return;
     expensive=ratio>.05?expensive+1:0;
-    if(expensive>=2){
-      tier=Math.max(0,tier-1);expensive=good=0;
-    }
+    if(expensive>=2)stepDown(Math.max(0,tier-1));
   }
   return {sample,overhead,reset,rebase,get tier(){return tier}};
 }

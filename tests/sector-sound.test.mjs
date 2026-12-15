@@ -106,6 +106,59 @@ test('a direct lift boarding tick receives exactly one arrival cue, including a 
   sound.dispose();
 });
 
+test('Cage Nine answers the lower bell twice from one position and never repeats it after a pause',()=>{
+  for(const mono of [false,true]){
+    const {at,s,tick,beds,cues,sound,ctx}=fixture('lift',{mono});
+    at('1');const lower={...s.station,heading:0};
+    at('1',.85,true);
+    assert.equal(s.action,'lift');assert.equal(cues().length,1);
+    const bell=cues()[0],pcm=bell.buffer.getChannelData(0),rate=bell.buffer.sampleRate;
+    assert(pcm.every(v=>Number.isFinite(v)&&Math.abs(v)<1));assert.equal(pcm.at(-1),0);
+    const energy=t=>{
+      const start=Math.round(t*rate);
+      let n=0;
+      for(let i=start;i<start+.08*rate;i++)n+=pcm[i]**2;
+      return n;
+    };
+    const first=energy(0),gap=energy(.33),last=energy(.42);
+    assert(first>last&&last>gap*8&&last>energy(.92)*30);
+    assert.equal(bell.time,ctx.currentTime);
+    tick({...lower,x:lower.x+1});
+    if(!mono)assert(bell.out.out.pan.value<-.8);
+    assert.equal(beds().length,3);
+    sound.stop('pause');assert(bell.ended);
+    ctx.currentTime+=120;sound.start();at('1');
+    assert.equal(cues().length,1);
+    sound.dispose();
+  }
+});
+
+test('the existing hoist motor runs only under load and brakes with the real cage countdown or boost',()=>{
+  for(const boost of [false,true]){
+    const {at,s,sound,beds,cues}=fixture('lift');
+    sound.setBodycam(boost?1:0);
+    at('1');
+    const [,,motor]=beds(),rate=()=>motor.playbackRate.value,cut=()=>motor.out.frequency.value;
+    const idle=rate(),low=cut();
+    at('1',.85,true);assert.equal(s.remaining,40);
+    assert(rate()>idle+.28&&cut()>low*1.7);
+    if(boost){
+      at('2',.1);assert(rate()>idle+.28);
+      at('2',.7,true);assert(s.bonus);
+    }else{
+      at('1',38.6);assert(Math.abs(s.remaining-1.4)<1e-5);
+      assert(rate()>idle+.12&&rate()<idle+.24);
+      assert(cut()>low&&cut()<low*1.7);
+      at('3',1.4);
+    }
+    assert.equal(s.remaining,0);
+    assert(rate()<idle+.05);assert.equal(cut(),low);
+    assert.equal(cues(.212).length,1);
+    assert.equal(beds().length,3);assert.equal(beds()[2],motor);
+    sound.dispose();
+  }
+});
+
 test('flood countdown, missed leg and successful recharge sound once each without changing mission state',()=>{
   const {at,sound,s,cues}=fixture('pumps');
   at('S');at('1',1,true);assert.equal(s.action,'race');

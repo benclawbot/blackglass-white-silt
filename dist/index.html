@@ -1,13 +1,16 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111921"><meta name="description" content="BLACKGLASS: White Silt. An original stormbound first-person campaign slice.">
-<meta name="white-silt-build" content="v32">
+<meta name="white-silt-build" content="v33">
 <title>BLACKGLASS / White Silt</title><link rel="stylesheet" href="./screen.css"></head><body>
 <main id="world" tabindex="-1" aria-label="White Silt game" aria-describedby="objective"><div id="film"></div><div id="captureCrack" aria-hidden="true"></div><div id="fall"></div></main>
 <section id="hud" aria-label="Mission status" hidden>
 <div class="readout">
   <div id="task">
     <span id="phase" role="img"></span><span id="objective" aria-live="polite" aria-atomic="true"></span><span id="bearing"></span>
+  </div>
+  <div id="stationMeter" aria-hidden="true" hidden>
+    <span id="stationTrack"><i id="stationFill"></i></span><b id="stationAmount"></b>
   </div>
   <aside id="radio" role="status" aria-atomic="true"></aside>
   <span id="stationSpeech" aria-live="polite" aria-atomic="true"></span>
@@ -22,13 +25,13 @@
 </div>
 <i id="reticle" aria-hidden="true"></i><span id="impact" role="alert"></span>
 <button id="menu" type="button" aria-label="Pause game and open menu" aria-haspopup="dialog" aria-controls="end" aria-keyshortcuts="Escape P" title="Pause · Esc / P">PAUSE</button>
-<button id="use" hidden></button>
+<button id="use" type="button" aria-keyshortcuts="E" hidden></button>
 <div id="controls"><button id="focus" type="button" aria-label="Toggle focus" aria-pressed="false">FOCUS</button><button id="stick" aria-label="Move"><i></i></button><button id="fire" aria-label="Fire or drag to aim"><i></i><span>FIRE</span></button></div>
 </section>
 <section id="cover" class="plate" aria-label="White Silt title">
 <div id="titlePreview" hidden aria-hidden="true"></div>
 <div id="titleBrief" class="briefPage">
-<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V32</span></div>
+<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V33</span></div>
 <h1 id="siltTitle" aria-live="polite" aria-atomic="true"><span id="headline">WHITE</span><br><em id="headlineTail">SILT</em></h1>
 <div id="briefFacts">
   <div id="missionLabel"><strong id="placeName">Quarry wash · Snowstorm</strong><span id="modeName">Crew evacuation</span></div>
@@ -98,6 +101,10 @@
     <input id="touchLook" aria-label="Touch look sensitivity" type="range" min="0.6" max="1.6" step="0.1" value="1">
     <span id="touchLookValue" aria-hidden="true">1.0×</span>
   </label>
+  <p id="inputGuide"><strong>Station controls</strong>
+   <span class="touchHint">Move with the left pad. Drag to look. Hold the station button until the meter fills, unless it says RELEASE.</span>
+   <span class="keyboardHint">Move with WASD or arrows. Hold E at a station, or focus its button and hold Enter or Space. P pauses and resumes.</span>
+  </p>
   <span id="lookNotice" role="status" hidden>Touch look applies to this session only.</span>
   <span id="saveNotice" role="status" hidden>Changes apply to this session only.</span>
   </div>

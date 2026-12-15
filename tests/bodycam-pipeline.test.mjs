@@ -121,3 +121,44 @@ test('a lost optional timer extension cannot interrupt the foreground or lens dr
   assert.equal(count().issued,2);
  }
 });
+
+test('repeatedly unaffordable phone optics back off per tier, then recover on stable frames',()=>{
+ for(const viable of [0,1]){
+  const b=createCapturePressure(true);
+  let retries=0,slow=0;
+  // Fixed quality emulation: the scene meets cadence only on the
+  // viable tier. Count transitions, not simulated hardware FPS.
+  for(let clock=0;clock<150000;){
+   const before=b.tier,elapsed=before>viable?24:16.66;
+   if(elapsed===24)slow++;
+   b.sample(elapsed);clock+=elapsed;
+   if(b.tier>before)retries++;
+  }
+  assert.ok(retries>=3&&retries<=5);
+  assert.ok(slow<=240);
+  assert.equal(b.tier,viable);
+  // A sustained recovery must still return to full optics. A failed
+  // probe into tier 1 never increases the wait for tier 2.
+  for(let i=0;i<3300;i++)b.sample(16.66);
+  assert.equal(b.tier,2);
+  for(let i=0;i<40;i++)b.sample(24);
+  assert.equal(b.tier,1,'backoff never delays a real step down');
+  for(let i=0;i<680;i++)b.sample(16.66);
+  assert.equal(b.tier,2,'a durable promotion cleared its penalty');
+ }
+});
+
+test('a failed GPU probe slows only retries, not reset, basic recovery or downshift',()=>{
+ const b=createCapturePressure();
+ const smooth=n=>{for(let i=0;i<n;i++)b.sample(16.66)};
+ const over=()=>{b.overhead(.064);b.overhead(.062)};
+ over();assert.equal(b.tier,1);
+ smooth(420);assert.equal(b.tier,2);
+ over();assert.equal(b.tier,1);
+ smooth(420);assert.equal(b.tier,1);
+ b.rebase();smooth(420);assert.equal(b.tier,1);
+ smooth(420);assert.equal(b.tier,2);
+ over();assert.equal(b.tier,1);
+ b.reset();assert.equal(b.tier,2);
+ over();smooth(420);assert.equal(b.tier,2);
+});

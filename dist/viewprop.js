@@ -452,6 +452,9 @@ export function makeViewProp(T, viewScene) {
   geo.setAttribute('tint',new T.Float32BufferAttribute(colors,4));
   geo.setAttribute('finish',new T.Float32BufferAttribute(surface,4));
   geo.setIndex(triangles);geo.computeVertexNormals();geo.computeBoundingSphere();
+  // These staging arrays are held by the same closure as the live
+  // presentation callbacks. Packed attributes now own all the data.
+  xyz.length=colors.length=surface.length=bands.length=triangles.length=0;
   // Mipped grain includes independent fine roughness, scuffed paint and twill
   // channels. No screen-space hash or high-frequency shimmer as the prop moves.
   const N=256,data=new Uint8Array(N*N*4);let seed=9176120;

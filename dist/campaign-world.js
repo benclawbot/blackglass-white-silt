@@ -1,6 +1,7 @@
 // WHITE SILT • The outer works. Layout coordinates are shared with navigation;
 // no centerline bounds, invisible dividers or random obstacles in the streets.
 // Original geometry and signage. Bundled surface resources: assets/terrain/CREDITS.md.
+import { liftArtwork, wheelQuarter } from './cage-art.js';
 import { glassRoof, foliageFinish, relaySector } from './yard-detail.js';
 import { iceFinish, paintYardParts, shelfCrown, yardFinish } from './near-relief.js';
 import { bakeDistrictRim, hasDistrictRim } from './sky-relief.js';
@@ -682,7 +683,7 @@ function winterEdges(T,group,maps,random,size,clumps,forest){
 // members sit inside the player's 24 cm padding, never across an open cell.
 function workshops(T,root,theme,palette,maps){
   const shapes={slab:new T.BoxGeometry(),beam:new T.BoxGeometry(),light:new T.BoxGeometry(),
-    drum:theme==='relay'?relaySector(T):new T.CylinderGeometry(.5,.5,1,12),jet:new T.CylinderGeometry(.39,.5,1,12),crag:new T.CylinderGeometry(.16,.58,1,5),cargo:new T.BoxGeometry(),rotor:new T.BoxGeometry()};
+    drum:theme==='relay'?relaySector(T):theme==='lift'?wheelQuarter(T):new T.CylinderGeometry(.5,.5,1,12),jet:new T.CylinderGeometry(.39,.5,1,12),crag:new T.CylinderGeometry(.16,.58,1,5),cargo:new T.BoxGeometry(),rotor:new T.BoxGeometry()};
   paintYardParts(T,theme,shapes);
   const paint=weathered(T,maps,true),masonry=weathered(T,maps,false);
   const glow=new T.MeshBasicMaterial({toneMapped:false});
@@ -723,7 +724,7 @@ function workshops(T,root,theme,palette,maps){
   }
   function build(){
     for(const [kind,items] of batches){
-      const mat=kind==='drum'&&theme==='relay'
+      const mat=kind==='drum'&&(theme==='relay'||theme==='lift')
         ?new T.MeshStandardMaterial({vertexColors:true,roughness:.56,metalness:.13})
         :(kind==='slab'||kind==='cargo')?masonry:kind==='light'?glow:paint;
       const mesh=new T.InstancedMesh(shapes[kind],mat,items.length);
@@ -1176,19 +1177,7 @@ function workshops(T,root,theme,palette,maps){
       }
     }
     if(theme==='lift'){
-      // Visible double pulley and suspension lines directly above the first passage.
-      for(let k=-3;k<=3;k++){
-        const x=-13.6+k*13.6;
-        for(let j=-4;j<=0;j++){
-          const z=6+j*13.6;
-          bar(accent,x,5.1,z,.31,.42,4.31);
-          bar(steel,x,4.45,z,1.76,.37,1.76,'drum',0,Math.PI/2);
-          bar(accent,x+.32,4.45,z,1.48,.27,1.48,'drum',0,Math.PI/2);
-          bar(steel,x+.45,4.45,z,.51,.34,.51,'drum',0,Math.PI/2);
-          bar(0xffb540,x,3.37,z,.09,.093,2.6,'light');
-          for(let d of [-1,1])bar(steel,x,4.07,z+d*1.18,.084,1.42,.08);
-        }
-      }
+      liftArtwork(part,cells);
       bar(0x12101c,cx,15.19,cz,w,.32,h);
       // Terminate rail runs inside the shaft, not against the fog clear
       // colour. The perimeter starts above every walkable route.
@@ -1213,15 +1202,6 @@ function workshops(T,root,theme,palette,maps){
         bar(steel,cx,7.9,cz+k*6.8,w,.53,.61);
         const z=cz+k*6.8;
         for(let d of [-1,1])bar(0x211f28,cx,12.7+d*.27,z,w,.15,.20);
-      }
-      for(const {row,col,x,z} of cells)if(row%4===2&&col%4===2){
-        for(let d of [-1,1]){
-          bar(oil,x+d,10.84,z,.08,8.2,.08);
-          bar(accent,x+d,6.31,z,.12,3.29,.11);
-        }
-        for(let y of [4.69,7.91])bar(accent,x,y,z,2.21,.19,2.24);
-        for(let i=-3;i<=3;i++)bar(flint,x+i*.29,6.31,z+1,.046,3.16,.043);
-        bar(0xffaa42,x,4.52,z,1.6,.12,.11,'light');
       }
     }
   }

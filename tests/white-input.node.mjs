@@ -1090,3 +1090,83 @@ test('Last Freight shows each load and repeats 03 on the second trip in both the
  a.click('retry');deliver();assert.equal(a.$('phase').textContent,'X');
  a.click('menu');assert.equal(a.$('waypoint3').textContent,'Freight car · 2/2');
 });
+
+test('A lost contact drops an uncommitted action; an implicit release after a real tap keeps it',()=>{
+ const a=run({chapter:'turbine',hz:24});a.start();
+ const mission=a.get().mission,original=mission.tick,uses=[];
+ mission.tick=(dt,p,use)=>{uses.push(use);return original(dt,p,use)};
+ a.$('use').hidden=false;a.down('use',37);
+ a.up(37,'touch','lostpointercapture');a.step();
+ assert.deepEqual(uses,[false]);
+ a.$('use').hidden=false;a.down('use',38);
+ a.up(38);a.up(38,'touch','lostpointercapture');a.step(2);
+ assert.deepEqual(uses,[false,true,false]);
+});
+
+test('A pause gives the browser back every owned touch before returning to the controls',()=>{
+ const a=run({chapter:'relay'});a.start();
+ const contacts=[['world',53],['stick',54],['use',55]];
+ a.$('use').hidden=false;
+ for(const [id,p] of contacts){a.down(id,p,100,200);assert.equal(a.$(id).hasPointerCapture(p),true)}
+ a.click('menu');
+ for(const [id,p] of contacts)assert.equal(a.$(id).hasPointerCapture(p),false);
+ assert.equal(a.get().mode,'pause');
+ a.click('retry');
+ assert.equal(a.get().input.mx,0);assert.equal(a.get().input.working,false);
+ a.$('use').hidden=false;a.down('use',56);
+ assert.equal(a.get().input.use,56);
+});
+
+test('Phone rotation releases stale touch coordinates but regular resizing and the keyboard stay independent',()=>{
+ const a=run({chapter:'archive',width:390,height:844});a.start();
+ a.down('stick',61,77,720);a.drag(61,77,690);a.key('KeyW');
+ a.down('world',62,240,360);
+ a.rotate(408,825);a.step();
+ assert.equal(a.get().input.move.id,61);
+ assert.equal(a.get().input.look.id,62);
+ assert.equal(a.$('stick').hasPointerCapture(61),true);
+ a.rotate(825,408);a.step();
+ assert.equal(a.get().mode,'play');
+ assert.equal(a.get().input.move,null);
+ assert.equal(a.get().input.look,null);
+ assert.equal(a.get().input.my,0);
+ assert.equal(a.get().input.keys.has('KeyW'),true);
+ assert.equal(a.$('stick').hasPointerCapture(61),false);
+ const heading=a.get().player.heading;
+ a.drag(62,364,172);assert.equal(a.get().player.heading,heading);
+ a.down('world',63,362,172);a.drag(63,382,172);
+ assert.notEqual(a.get().player.heading,heading);
+ a.key('KeyW',false);
+});
+
+test('The first new touch after resuming in a new orientation survives the queued resize',()=>{
+ const a=run({chapter:'lift',width:390,height:844});a.start();
+ a.click('menu');
+ a.rotate(844,390);a.click('retry'); // resume and touch before reading the next frame
+ a.down('stick',77,90,311);a.drag(77,109,283);a.step();
+ assert.equal(a.get().mode,'play');
+ assert.equal(a.get().input.move?.id,77);
+ assert.equal(a.$('stick').hasPointerCapture(77),true);
+ assert.notEqual(a.get().input.my,0);
+});
+
+test('keyboard activation on the focused station button has normal hold, blur, repeat and release behavior',()=>{
+ const plan=ownModules.CAMPAIGN_LEVELS.find(p=>p.id==='relay'),grid=campaignGrid(plan);
+ const a=run({chapter:'relay',touch:false,locked:false});a.start();
+ const {player,mission,input}=a.get(),button=a.$('use');
+ assert.equal(button.hidden,true);button.emit('keydown',{code:'Space'});assert.equal(input.useEdge,false);
+ const at=grid.locate('1');player.x=at.x;player.z=at.z;a.step(5);assert.equal(button.hidden,false);
+ a.key('Space');a.wait(.1);a.key('Space',false);assert.equal(mission.state.progress,0);
+ button.emit('keydown',{code:'Enter',repeat:true});assert.equal(input.useEdge,false);
+ button.emit('keydown',{code:'Enter',ctrlKey:true});assert.equal(input.useEdge,false);
+ button.emit('keydown',{code:'Enter'});a.wait(.3);assert.ok(mission.state.progress>0);
+ button.emit('keydown',{code:'Enter',repeat:true});assert.equal(input.useEdge,false);
+ button.emit('keydown',{code:'Space'});button.emit('keyup',{code:'Space'});assert.equal(input.useEdge,false);
+ a.wait(.1);assert.ok(mission.state.progress>.4);
+ button.emit('keyup',{code:'Enter'});a.step();assert.equal(mission.state.progress,0);
+ button.emit('keydown',{code:'NumpadEnter'});a.wait(.2);button.emit('blur');a.step();assert.equal(mission.state.progress,0);
+ button.emit('keydown',{code:'Space'});a.wait(1);
+ assert.equal(mission.state.phase,1);assert.equal(button.hidden,true);assert.equal(input.keys.has('StationControl'),false);
+ assert.equal(a.$('stationMeter').hidden,true);
+ button.emit('keyup',{code:'Space'});button.emit('click');a.wait(.1);assert.equal(mission.state.phase,1);
+});

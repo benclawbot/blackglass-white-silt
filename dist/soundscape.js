@@ -180,6 +180,8 @@ const sectorMix={
 // Resonances missing from the small location bank. Each partial is
 // [delay, initial Hz, Hz/second, level, decay]. Bake on first use only.
 const resonance={
+  bell:[[0,426,-2,.31,5],[0,432,-3,.11,6],[.002,718,-7,.14,9],
+        [.001,1148,-4,.11,7],[0,1883,-29,.12,19],[0,3128,-72,.14,57]],
   drip:[[0,583,2810,.55,31],[.018,935,1875,.18,36],[.173,773,3030,.37,33],[.49,539,2860,.19,29]],
   wire:[[0,1091,0,.35,6],[0,1095,0,.17,5],[.012,2217,-4,.19,13],[.071,763,-3,.21,6]],
   ice:[[0,238,-320,.31,7],[.01,570,-701,.38,9],[.075,957,-1240,.27,11],[.22,370,-355,.21,12]]
@@ -198,13 +200,17 @@ function createGraph(ctx,initialStrength){
   function audio(key){
     if(buffer.has(key))return buffer.get(key);
     if(resonance[key]){
-      const rate=12000,b=ctx.createBuffer(1,rate*.8,rate),d=b.getChannelData(0);
+      // Cage Nine promises two answering rings. Bake the softer return
+      // into the same mono voice, so it cannot wander or fire after pause.
+      const rate=12000,repeat=key==='bell'?rate*.42:0,length=rate*.8;
+      const b=ctx.createBuffer(1,length+repeat,rate),d=b.getChannelData(0);
       for(const [delay,hz,sweep,level,decay] of resonance[key]){
-        for(let i=Math.round(delay*rate);i<d.length;i++){
-          const t=i/rate-delay,fade=Math.min(1,t*300,(d.length-1-i)/360);
+        for(let i=Math.round(delay*rate);i<length;i++){
+          const t=i/rate-delay,fade=Math.min(1,t*300,(length-1-i)/360);
           d[i]+=level*Math.sin(2*Math.PI*t*(hz+.5*sweep*t))*Math.exp(-decay*t)*fade;
         }
       }
+      if(repeat)for(let i=length-1;i>=0;i--)d[i+repeat]+=.89*d[i];
       buffer.set(key,b);return b;
     }
     if(key==='signal'){
@@ -307,18 +313,20 @@ function createGraph(ctx,initialStrength){
       gainTo(ambience.gain,1,.023);
     }
   }
-  function signal(level,speed){
-    if(!clip('signal',level,0,speed,4))return;
+  function clearBed(duration,depth){
     // Keep both notes clear of wind and machinery, even on Field.
     // The current bed gains are already known. Don't boost the bell,
     // pump a quiet room, or run an analyser just to read those gains.
-    const amount=.62*smooth(.005,.14,bedLevel);
+    const amount=depth*smooth(.005,.14,bedLevel);
     if(amount<.025)return;
     const at=now(),gain=ambience.gain;
-    signalUntil=at+.14/speed;
+    signalUntil=at+duration;
     gain.cancelScheduledValues(at);
     gain.setTargetAtTime(1-amount,at,.005);
     gain.setTargetAtTime(1,signalUntil,.108);
+  }
+  function signal(level,speed){
+    if(clip('signal',level,0,speed,4))clearBed(.14/speed,.62);
   }
   function transient(){
     if(!strength||now()<signalUntil)return;
@@ -419,6 +427,7 @@ function createGraph(ctx,initialStrength){
       voices.delete(rec);src.disconnect();filter?.disconnect();vol.disconnect();pos.disconnect();wash?.disconnect();
     };
     src.start(at);
+    if(key==='bell')clearBed(.54,.41);
     return true;
   }
   function orient(p){
@@ -928,12 +937,14 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
       return;
     }
     if(s.cleared>prev.cleared){
-      clearSpace(.56);
+      const call=prev.action==='hold'&&s.action==='lift';
+      clearSpace(call?.93:.56);
       // Free-order pickups can complete before the new target has ever
       // been painted. Don't send that receipt to a ring across the map.
       const at=prev.station&&distance(prev.station)<1.7?prev.station:p;
       const pickup=prev.action==='pickup';
-      spatial(pickup?'lever':mix.reply,at,.295,pickup?1.16:mix.pitch,4);
+      if(call)spatial('bell',at,.295,1,4);
+      else spatial(pickup?'lever':mix.reply,at,.295,pickup?1.16:mix.pitch,4);
       return;
     }
     if(prev.action==='race'&&s.action==='recharge'){
@@ -1016,9 +1027,13 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
           const distanceBlend=1/(1+.027*range);
           const pulse=.86+.14*Math.sin(elapsed*.73);
           const indoors=enclosure(open,p,mix.damp,room);
+          // Reuse the room motor and its rate ramp. The real countdown,
+          // not a second timer, brakes it into the gate on either route.
+          const hoist=s.action==='lift'&&s.remaining>0?smooth(0,2.8,s.remaining):0;
+          const speed=mix.rate+.042*Math.sin(elapsed*.45)+.36*hoist;
           graph.beds(elapsed,indoors,mix.motor*(.26+.74*distanceBlend)*pulse*(1-.65*wall),
-            mix.rate+.042*Math.sin(elapsed*.45),pan(at.x,at.z)*.77*(1-.57*wall),room.opening,
-            mix.cut*(1-.7*wall),mix.air,clamp(lastSpeed/5.25),handoff);
+            speed,pan(at.x,at.z)*.77*(1-.57*wall),room.opening,
+            (mix.cut+740*hoist)*(1-.7*wall),mix.air,clamp(lastSpeed/5.25),handoff);
         }else{
           const bay=smooth(1.48,3.72,p.x)*(1-smooth(2.82,3.37,Math.abs(p.z+40)));
           const cage=clamp((-p.z-68.8)*.54)*clamp(2.8-Math.abs(p.x));

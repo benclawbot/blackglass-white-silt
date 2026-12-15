@@ -1521,6 +1521,11 @@ export function buildWorld(T, scene, renderer, terrainManager) {
     b.transforms.forEach((m,i)=>{meshes.setMatrixAt(i,m);meshes.setColorAt(i,b.colors[i])});
     meshes.computeBoundingSphere();world.add(meshes);
   }
+  // surface() needs construction precision while planting. Once all
+  // vegetation is seated, the scene owns packed attributes; never retain
+  // thousands of matrix/color builders through draw and ground callbacks.
+  positions.length=0;
+  batches.clear();
   return {ground,open,
     shadeOutcrop(x,z,radius,strength) {
       settle(x,z,radius,.64,strength);
