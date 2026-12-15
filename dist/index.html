@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111921"><meta name="description" content="BLACKGLASS: White Silt. An original stormbound first-person campaign slice.">
-<meta name="white-silt-build" content="v30">
+<meta name="white-silt-build" content="v31">
 <title>BLACKGLASS / White Silt</title><link rel="stylesheet" href="./screen.css"></head><body>
 <main id="world" tabindex="-1" aria-label="White Silt game" aria-describedby="objective"><div id="film"></div><div id="captureCrack" aria-hidden="true"></div><div id="fall"></div></main>
 <section id="hud" aria-label="Mission status" hidden>
@@ -27,7 +27,7 @@
 <section id="cover" class="plate" aria-label="White Silt title">
 <div id="titlePreview" hidden aria-hidden="true"></div>
 <div id="titleBrief" class="briefPage">
-<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V30</span></div>
+<div class="tag">BLACKGLASS <span id="edition">FIELD RECORD · V31</span></div>
 <h1 id="siltTitle" aria-live="polite" aria-atomic="true"><span id="headline">WHITE</span><br><em id="headlineTail">SILT</em></h1>
 <div id="briefFacts">
   <div id="missionLabel"><strong id="placeName">Quarry wash · Snowstorm</strong><span id="modeName">Crew evacuation</span></div>
@@ -107,7 +107,7 @@
  <div class="tag">BLACKGLASS <span>WHITE SILT</span></div>
  <h2 id="endTitle"></h2><p id="endSummary"></p>
  <p id="runDetail" hidden></p>
- <button id="campaignNext" type="button" hidden>NEXT SECTOR</button>
+ <button id="campaignNext" type="button" aria-describedby="endTitle endSummary runDetail" hidden>NEXT SECTOR</button>
  <div class="menuRow">
    <button type="button" id="retry" aria-describedby="endTitle endSummary runDetail"></button>
    <button id="campaignMenu" class="muted" type="button">MAIN MENU</button>
@@ -117,7 +117,7 @@
    <label for="pauseSelect">Level</label>
    <select id="pauseSelect" aria-label="Select a level" autocomplete="off"><option value="">Field Record</option></select>
    <button id="pauseLoad" type="button" aria-describedby="switchTitle switchNotice">LOAD</button>
-   <button id="reset" type="button" class="muted">RESTART</button>
+   <button id="reset" type="button" class="muted" aria-label="Restart from the entrance">RESTART</button>
  </div>
  <p id="switchNotice" role="status" hidden></p>
  </div>
@@ -128,8 +128,12 @@
  </aside>
  <aside id="routeSheet" aria-labelledby="routeTitle">
   <header><h3 id="routeTitle">FIELD LOG</h3><span id="runClock"></span></header>
+  <h4 id="surveyName" hidden></h4>
   <div class="survey">
-   <canvas id="routeMap" width="300" height="300" aria-hidden="true"></canvas>
+   <div id="routeArt">
+    <canvas id="routeMap" width="600" height="600" aria-hidden="true"></canvas>
+    <button type="button" id="mapOpen" aria-label="Enlarge route map" title="Enlarge route map" aria-controls="routeSheet" aria-expanded="false"><span aria-hidden="true">+</span></button>
+   </div>
    <ol id="waypoints" aria-label="Station status">
     <li id="waypoint1"></li>
     <li id="waypoint2"></li>
@@ -138,6 +142,8 @@
    </ol>
   </div>
   <p id="routeHint"></p>
+  <div id="surveyKey" hidden><span>White mark: you</span><span>Amber line: recent path</span></div>
+  <button type="button" id="mapClose" hidden aria-describedby="surveyName waypoints surveyKey">‹ BACK</button>
  </aside>
 </section>
 <script defer src="./preflight.js"></script>

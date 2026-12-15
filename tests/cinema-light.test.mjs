@@ -102,3 +102,53 @@ test('the near pass reads the live eye transform and practicals without adding d
   assert.equal(mesh.geometry,original);
   assert.equal(prop.root.children.length,count);
 });
+
+test('light bake keeps clipped and rotated instances, matching interleaved triangle meshes byte-for-byte',()=>{
+ function fixture(useBatch, includeEdges=true) {
+  const scene=new T.Scene(),wash=new T.Group(),plant=new T.Group();
+  wash.name='White Silt / the wash';plant.name='Wash plant • service stations';
+  scene.add(wash,plant);
+  for(const z of [-4,-65]){
+   const lamp=new T.Sprite();
+   lamp.position.set(-2+.17,1,z+.14);wash.add(lamp);
+  }
+  const light=new T.PointLight(0xff9b48,15,3.68,1.9);
+  light.position.set(4.89,2.56,-39.4);wash.add(light);
+  const base=new T.BoxGeometry(1,1,1),material=new T.MeshStandardMaterial();
+  const transforms=[
+   // Slanted, non-uniform, mirrored and translated fixtures. The last
+   // three lie entirely outside the bake and must not change either atlas.
+   [4.1,1.45,-39.4,.22,2.95,2.8,-.35],
+   [-1.6,1,-65,.25,2,6,.1],
+   [-1.35,1,-4,.25,2,4.5,-.1],
+   [19,0,-40,1,4,5,.5],[1,18,-4,9,3,7,.7],[0,0,-88,6,2,2,-.35]
+  ];
+  if(includeEdges)transforms.push([8.5,1,-26,-4,2,1,.4],[1,1,16.5,1,2,5,-.3],[-1,5,-5,3,4,1,-.2]);
+  const batch=new T.InstancedMesh(base,material,transforms.length);
+  transforms.forEach(([x,y,z,w,h,d,r],i)=>{
+   const matrix=new T.Matrix4().makeRotationY(r).scale(new T.Vector3(w,h,d)).setPosition(x,y,z);
+   batch.setMatrixAt(i,matrix);
+  });
+  if(useBatch)plant.add(batch);
+  else {
+   // No indexed geometry, no packed path, no instance bounds rejection.
+   const pos=base.toNonIndexed().attributes.position,points=new Float32Array(pos.count*4);
+   for(let i=0;i<pos.count;i++)points.set([123,pos.getX(i),pos.getY(i),pos.getZ(i)],i*4);
+   const g=new T.BufferGeometry();
+   g.setAttribute('position',new T.InterleavedBufferAttribute(new T.InterleavedBuffer(points,4),3,1));
+   for(let i=0;i<batch.count;i++){
+    const mesh=new T.Mesh(g,material);mesh.matrixAutoUpdate=false;
+    batch.getMatrixAt(i,mesh.matrix);plant.add(mesh);
+   }
+  }
+  installCinema(T,scene,null,{ground:()=>0});
+  assert.equal(base.boundingBox,null,'baking must not modify geometry or enable other culling');
+  const u=compile(material).uniforms;
+  return [u.wsCineProbes.value.image.data,u.wsBayMap.value.image.data];
+ }
+ const actual=fixture(true),reference=fixture(false);
+ assert.ok(actual[0].some((v,k)=>k%2===1&&v>0));
+ assert.ok(actual[1].some(v=>v>0));
+ for(let i=0;i<2;i++)assert.ok(Buffer.from(actual[i]).equals(reference[i]));
+ assert.ok(!Buffer.from(actual[0]).equals(fixture(true,false)[0]),'partly visible edge fixtures were retained');
+});

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {createSoundscape} from '../dist/soundscape.js';
 import {createCampaignMission,sectorGrid} from '../dist/campaign-mission.js';
 import {CAMPAIGN_LEVELS} from '../dist/campaign-levels.js';
+import {createMission} from '../dist/mission.js';
 
 function device(state='running'){
   const ctx=new EventTarget(),sources=[],filters=[];
@@ -213,4 +214,90 @@ test('interrupted movement does not produce a stale stopping sound; wrapped turn
   const pos=a.cues()[0].edges[0].edges[0];
   assert(pos.pan.value<0);
   sound.dispose();
+});
+
+test('a checkpoint retry fades an unfinished end cue; suspended clocks still reopen from zero',()=>{
+  const a=device(),sound=createSoundscape({contextFactory:()=>a.ctx});
+  const mission=createMission(),s=mission.state;
+  const events=[];
+  const create=a.ctx.createGain;
+  a.ctx.createGain=()=>{
+    const n=create(),connect=n.connect;
+    n.connect=to=>{
+      if(to===a.ctx.destination){
+        n.gain.setValueAtTime=(v,t)=>events.push({v,t});
+        n.gain.setTargetAtTime=(v,t,k)=>events.push({v,t,k});
+      }
+      connect.call(n,to);
+    };
+    return n;
+  };
+  s.checkpoint=2;mission.restart(true);
+  sound.start(true);sound.update(.1,s.spawn,s);
+  a.ctx.currentTime=.7;sound.stop('fail');
+  const lost=a.cues().at(-1);assert.equal(lost.buffer.duration,1.2);
+  a.ctx.currentTime=1.02;events.length=0;
+  sound.start(true);mission.restart(true);sound.update(.1,s.spawn,s);
+  assert.equal(s.phase,2);assert.equal(a.cues().length,1);
+  const [fade,rise]=events;
+  assert.equal(fade.v,0);assert.equal(fade.t,1.02);
+  assert(fade.k>0&&fade.k<.005);
+  assert(rise.v>0&&rise.t>=lost.end&&rise.t<=1.05);
+  assert.equal(a.loops().length,3);
+  a.ctx.currentTime=2;a.ctx.change('interrupted');
+  events.length=0;a.ctx.change('running');
+  assert.deepEqual(events[0],{v:0,t:2});
+  sound.dispose();
+});
+
+test('recreated room beds start at actual bearings and cutoffs, then follow normal turn smoothing',()=>{
+  for(const mic of [0,1]){
+    const a=device(),sound=createSoundscape({contextFactory:()=>a.ctx});
+    const mission=createMission(),s=mission.state;
+    s.checkpoint=2;mission.restart(true);
+    const p={...s.spawn,heading:0};
+    sound.setBodycam(mic);sound.start(true);
+    const tick=()=>{a.ctx.currentTime+=.1;sound.update(.1,p,s)};
+    const params=()=>a.loops().flatMap(v=>{
+      const filter=v.edges[0],pan=filter.edges[0].edges[0];
+      return [filter.frequency,pan.pan];
+    });
+    tick();const original=params().map(v=>v.value);
+    assert(original.at(-1)>.4);
+    sound.stop('pause');a.ctx.currentTime+=120;sound.start();
+    const writes=[];
+    for(const param of params()){
+      param.setValueAtTime=(v,t)=>writes.push({v,t});
+      param.setTargetAtTime=(v,t,k)=>writes.push({v,t,k});
+    }
+    tick();
+    assert.equal(writes.length,6);
+    assert(writes.every(w=>w.t===a.ctx.currentTime&&w.k===undefined));
+    assert.equal(writes.at(-1).v,original.at(-1));
+    assert.equal(writes.at(-2).v,original.at(-2));
+    writes.length=0;p.heading=Math.PI;tick();
+    assert(writes.every(w=>w.k>0));
+    assert(Math.abs(writes.at(-1).v+original.at(-1))<1e-6);
+    assert.equal(a.loops().length,3);
+    sound.dispose();
+  }
+});
+
+test('small opposing look jitter and a turn masked by a strap cue cannot trigger delayed rustle',()=>{
+  for(const rate of [24,60,120]){
+    const a=device(),sound=createSoundscape({contextFactory:()=>a.ctx});
+    const p={x:0,z:0,heading:0},s={phase:0};
+    const tick=()=>{a.ctx.currentTime+=1/rate;sound.update(1/rate,p,s)};
+    sound.start();tick();
+    for(let i=0;i<rate;i++){p.heading=i%2?0:.044;tick()}
+    assert.equal(a.cues().length,0);
+    for(let i=0;i<rate/4;i++){p.heading-=4.8/rate;tick()}
+    assert.equal(a.cues().length,1);
+    const pan=a.cues()[0].edges[0].edges[0].pan.value;
+    assert(pan>0);
+    p.heading+=1.3;tick(); // still inside the previous rustle
+    for(let i=0;i<rate;i++)tick();
+    assert.equal(a.cues().length,1);
+    sound.dispose();
+  }
 });

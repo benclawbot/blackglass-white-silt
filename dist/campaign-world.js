@@ -1,6 +1,7 @@
 // WHITE SILT • The outer works. Layout coordinates are shared with navigation;
 // no centerline bounds, invisible dividers or random obstacles in the streets.
 // Original geometry and signage. Bundled surface resources: assets/terrain/CREDITS.md.
+import { iceFinish, paintYardParts, shelfCrown, yardFinish } from './near-relief.js';
 import { bakeDistrictRim, hasDistrictRim } from './sky-relief.js';
 import { stationArt } from './station-art.js';
 import { sectorFittings } from './fieldcraft.js';
@@ -95,11 +96,13 @@ function groundStyle(theme){
       ice=.18;puddle=.24;
     `;
     case 'turbine': return `
-      float d=abs(fract((yardPos.y-6.)/3.4)-.5);
-      float rut=1.-smoothstep(.03,.1,abs(d-.31));
-      float grass=smoothstep(.37,.59,bed.r*.60+frost.g*.33+grain.g*.34-rut*.35);
-      diffuseColor.rgb=mix(.43*mud+vec3(.21,.145,.08),vec3(.33,.225,.065)*(.56+grain.g),grass);
-      ice=.05;puddle=0.;
+      float lane=abs(fract((yardPos.y-6.+.21*bed.r)/6.8+.5)-.5)*6.8;
+      float rut=1.-smoothstep(.10,.35,abs(lane-.88)+.095*grain.g);
+      float grass=smoothstep(.38,.61,bed.r*.48+frost.g*.31+grain.g*.31-rut*.44);
+      vec3 dirt=.55*mud+vec3(.125,.098,.064)+stone*.26;
+      vec3 straw=vec3(.30,.218,.084)*(.26+.64*grain.g+.63*frost.r);
+      diffuseColor.rgb=mix(dirt,straw,grass)*(.92-.34*rut+.15*bed.g);
+      ice=.05;puddle=rut*.09;
     `;
     case 'reservoir': return `
       vec2 fiss=driftUV+bed.rg*.84+frost.gr*.3;
@@ -196,13 +199,8 @@ function wallStyle(theme){
       float pot=abs(fract(vMapUv.x*3.)-.5);
       diffuseColor.rgb*=.9+.3*scale.g-.40*smoothstep(.41,.46,pot);
     `;
-    case 'reservoir': return `
-      diffuseColor.rgb=vec3(.048,.249,.4)*(.65+.65*scale.g+.51*scale.r);
-      vec2 ledge=vMapUv*vec2(3.2,5.7);
-      float vein=abs(fract(ledge.y+.68*ledge.x+.22*scale.g+.12*concrete.r)-.5);
-      float fault=(1.-smoothstep(.009,.027,vein))*smoothstep(.42,.68,scale.r);
-      diffuseColor.rgb+=vec3(.18,.39,.49)*(pow(smoothstep(.66,.9,scale.g),2.)+.65*fault);
-      diffuseColor.rgb*=.77+.48*scale.b;
+    case 'reservoir': return iceFinish+`
+      diffuseColor.rgb=depthTint;
     `;
     case 'lift': return `
       vec2 grid=mod((vMapUv.x+vec2(1.,-1.)*vMapUv.y)*16.,1.);
@@ -401,6 +399,7 @@ function makeFloor(T,ground,size,palette,maps,rows){
 }
 
 function weathered(T,maps,metal){
+  const finish=yardFinish(maps.theme,metal);
   const archive=maps.theme==='archive',printed=!metal&&maps.panels;
   const mat=new T.MeshStandardMaterial({map:maps.wall,normalMap:maps.relief,
     normalScale:new T.Vector2(metal?.17:.57,metal?.17:.57),roughness:metal?.42:.86,metalness:metal?.31:0});
@@ -411,7 +410,7 @@ function weathered(T,maps,metal){
     s.uniforms.paint={value:metal?1:0};
     s.uniforms.floorLight={value:maps.field};
     s.uniforms.worldUV={value:maps.worldUV};
-    s.vertexShader='varying vec2 fileUv; varying vec2 lampUV; uniform sampler2D floorLight; uniform vec4 worldUV; varying vec2 spill; varying vec3 face; varying float upFace;\n'+s.vertexShader
+    s.vertexShader=(finish?'attribute float finish; varying vec4 surfaceTag;\n':'')+'varying vec2 fileUv; varying vec2 lampUV; uniform sampler2D floorLight; uniform vec4 worldUV; varying vec2 spill; varying vec3 face; varying float upFace;\n'+s.vertexShader
       .replace('#include <uv_vertex>',`#include <uv_vertex>
         face=(instanceMatrix*vec4(position,1.)).xyz;
         vec3 N=normalize(mat3(instanceMatrix)*normal);
@@ -427,16 +426,19 @@ function weathered(T,maps,metal){
         // outward to avoid sampling a wall's own dark footprint.
         spill=texture2D(floorLight,(face.xz+.79*N.xz)*worldUV.xy+worldUV.zw).ga;
         vec2 panel=abs(N.x)>.68?face.zy:(abs(N.z)>.68?face.xy:face.xz);
+        ${finish?.vertex||''}
+        ${maps.theme==='reservoir'&&!metal?'panel=vec2(panel.x+face.y*.48,face.y*1.4-panel.x*.51);':''}
         vMapUv=panel*vec2(.30,.28);
         vNormalMapUv=vMapUv;
       `);
-    s.fragmentShader='varying vec2 fileUv; varying vec2 lampUV; uniform sampler2D records,floorLight; varying vec2 spill; varying vec3 face; varying float upFace; uniform sampler2D chips;uniform float paint;\n'+s.fragmentShader
+    s.fragmentShader=(finish?'varying vec4 surfaceTag;\n':'')+'varying vec2 fileUv; varying vec2 lampUV; uniform sampler2D records,floorLight; varying vec2 spill; varying vec3 face; varying float upFace; uniform sampler2D chips;uniform float paint;\n'+s.fragmentShader
       .replace('#include <color_fragment>',`
         vec3 scale=texture2D(chips,vMapUv*vec2(1.7,.52)).rgb;
         vec3 concrete=diffuseColor.rgb;
         float grit=smoothstep(.51,.71,scale.g+concrete.b*.24);
         diffuseColor.rgb=mix(concrete*3.20,vec3(.94)+concrete*.53,paint);
         #include <color_fragment>
+        ${finish?'vec3 finishColor=diffuseColor.rgb;':''}
         ${printed?(archive?`
           vec3 ink=texture2D(records,fileUv+vec2(0.,clamp((face.y-.009)*.125,.002,.498))).rgb;
           diffuseColor.rgb=mix(ink*(.79+.50*scale.g+.23*concrete.r),diffuseColor.rgb,abs(upFace));
@@ -460,6 +462,7 @@ function weathered(T,maps,metal){
         ${archive?'':'diffuseColor.rgb+=vec3(.088,.076,.054)*tide*scale.b*(1.-abs(upFace));'}
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.18,.088,.044),grit*paint*.38);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.38,.43,.52),smoothstep(.72,.99,upFace)*(.17+.67*scale.b)*${Number(maps.theme==='relay'||maps.theme==='beacon'||maps.theme==='reservoir').toFixed(1)});
+        ${finish?.fragment||''}
       `)
       .replace('#include <opaque_fragment>',`
         outgoingLight+=vec3(.003,.006,.012)*(.9+.4*scale.b);
@@ -533,11 +536,22 @@ function makeSky(T,maps,air){
     vertexShader:`varying vec3 ray;
       void main(){ray=position;gl_Position=(projectionMatrix*vec4(mat3(viewMatrix)*position,1.)).xyww;}`,
     fragmentShader:`varying vec3 ray;uniform vec3 atmosphere,high;uniform sampler2D clouds,ridge,profile;uniform float yardTime;
+      ${night||sunset||maps.theme==='turbine'?`
+        // atan jumps by one turn due west. Use the short wrapped gradient
+        // there: otherwise the mip selector blurs an entire strip of sky.
+        vec4 skySample(sampler2D skyMap,vec2 coord){
+          vec2 dx=dFdx(coord),dy=dFdy(coord);
+          dx.x-=floor(dx.x+.5);dy.x-=floor(dy.x+.5);
+          return textureGrad(skyMap,coord,dx,dy);
+        }
+      `:`
+        #define skySample texture2D
+      `}
       void main(){
         vec3 d=normalize(ray);
         float u=atan(d.z,d.x)*.159155+.50;
         float h=asin(clamp(d.y,-1.,1.));
-        vec3 cloud=texture2D(clouds,vec2(u-.14,h*.31831+.55)).rgb;
+        vec3 cloud=skySample(clouds,vec2(u-.14,h*.31831+.55)).rgb;
         float l=dot(cloud,vec3(.27,.6,.13));
         vec3 col=mix(atmosphere,high,smoothstep(-.12,.66,h));
         col*=.68+1.14*l;
@@ -546,7 +560,7 @@ function makeSky(T,maps,air){
           col=mix(col*.77,col*1.12+atmosphere*.095,edge);
         `:''}
         ${sunset?`
-          float streak=texture2D(clouds,vec2(u*3.,h*1.67+.42)).r;
+          float streak=skySample(clouds,vec2(u*3.,h*1.67+.42)).r;
           float ember=exp(-abs(h-.09)*4.1);
           col=mix(col,vec3(1.13,.36,.15),ember*clamp(.31+streak*.74,0.,1.));
           col*=.64+streak*.86;
@@ -566,7 +580,7 @@ function makeSky(T,maps,air){
           col+=vec3(1.,.57,.26)*(${sunset||industrial?'1.1':'.28'}*pow(sun,12.)+.6*pow(sun,170.)+3.*smoothstep(${sunset?'.9973,.9982':'.99925,.9996'},sun));
         `}
         ${(maps.theme==='relay'||night||maps.theme==='turbine'||sunset)?`
-          vec4 rim=texture2D(ridge,vec2(u,clamp(h*${maps.theme==='relay'?'.74':'1.9'},.001,.499)));
+          vec4 rim=skySample(ridge,vec2(u,clamp(h*${maps.theme==='relay'?'.74':'1.9'},.001,.499)));
           col=mix(col,atmosphere*(.56+rim.r*.65),rim.a*.62);
         `:''}
         ${hasDistrictRim(maps.theme)?`
@@ -633,7 +647,7 @@ function winterEdges(T,group,maps,random,size,clumps,forest){
   for(const {x,z,h} of forest)
     atlas(x,h-.3,z,maps.theme==='glass'?1.7+random()*2.48:4.4+random()*9,Math.floor(random()*4),.65+random()*.73);
   finish(maps.pine,'Works / breakline spruce');
-  for(const {x,z} of clumps)atlas(x,-.054,z,maps.theme==='glass'?.96+random()*1.25:.62+random()*.63,Math.floor(random()*8),.92+random()*.71);
+  for(const {x,z} of clumps)atlas(x,-.054,z,maps.theme==='glass'?.96+random()*1.25:.81+random()*1.07,Math.floor(random()*8),.92+random()*.71);
   if(maps.theme==='glass')hangingBeds(size,(x,y,z,d)=>{
     for(let j=-3;j<=3;j++){
       const a=.84+.70*random(),u=x+j*.337;
@@ -650,17 +664,7 @@ function winterEdges(T,group,maps,random,size,clumps,forest){
 function workshops(T,root,theme,palette,maps){
   const shapes={slab:new T.BoxGeometry(),beam:new T.BoxGeometry(),light:new T.BoxGeometry(),
     drum:new T.CylinderGeometry(.5,.5,1,12),jet:new T.CylinderGeometry(.39,.5,1,12),crag:new T.CylinderGeometry(.16,.58,1,5),cargo:new T.BoxGeometry(),rotor:new T.BoxGeometry()};
-  if(theme==='turbine'){
-    // Narrow moving tips, heavier roots. Scale only the rotating blade's
-    // section; its hub, rotation angle and clearances stay unchanged.
-    const p=shapes.rotor.attributes.position;
-    for(let i=0;i<p.count;i++){
-      const tip=p.getX(i)>0;
-      p.setY(i,p.getY(i)*(tip?.28:1.41)+(tip?-.35:0));
-      p.setZ(i,p.getZ(i)*(tip?.46:1.));
-    }
-    shapes.rotor.computeVertexNormals();
-  }
+  paintYardParts(T,theme,shapes);
   const paint=weathered(T,maps,true),masonry=weathered(T,maps,false);
   const glow=new T.MeshBasicMaterial({toneMapped:false});
   // Old furnace backing used two overlapping flat boxes. Give the flame bed
@@ -774,10 +778,10 @@ function workshops(T,root,theme,palette,maps){
         for(let i=0;i<5;i++)clumps.push({x:x+dx*1.87-dz*(i*.61-1.31),z:z+dz*1.87+dx*(i*.61-1.31)});
         break;
       case 'reservoir':
-        // Split faces of the ice shelf.
-        for(let i=-1;i<=1;i++){
-          const t=h*(.53+.18*Math.abs(i))+v*.12;
-          trim(i===1?0x84cce1:0x5693ac,i*1.03,t/2,1.708,.51+v*.094,t,.164,.015*i);
+        // Uneven interlocking faces instead of three vertical pickets.
+        for(const i of [-1,1]){
+          const t=h*(1.02+.085*((i+v+2)%5));
+          trim(i===1?0x84cce1:0x5693ac,i*.66,t/2-.075,1.754,1.76,t+.15,.30,(i+v-2)*.059,'crag');
         }
         if(v%3===0)light(0x9bddea,-.55,h*.66,.037,h*.59);
         break;
@@ -936,7 +940,8 @@ function workshops(T,root,theme,palette,maps){
       case 'turbine':{
         const y=6.4+v*2.4;
         part('jet',ice,x,h+y*.5,z,.58,y,.58);
-        box(ice,0,y,0,1.74,.67,.72);
+        box(0xe1e2df,0,y,0,1.74,.67,.72);
+        box(0x455260,0,y-.336,0,1.54,.066,.64);
         drum(oil,0,.14,0,.75,.26);
         drum(0x8b4522,0,1.31,0,.574,.28);
         box(oil,.55,y,0,.61,.39,.734);
@@ -953,11 +958,7 @@ function workshops(T,root,theme,palette,maps){
         break;
       }
       case 'reservoir':{
-        for(let i=0;i<4;i++){
-          const dx=Math.cos(i*1.57)*.36,dz=Math.sin(i*1.57)*.36;
-          const len=h*.57+v*1.9+.62*i;
-          part('crag',i%2?0x9fcddb:0x458cb2,x+dx,h+len*.5-.55,z+dz,1.25,len+1,1.25,i*.55,dx*.35,dz*.35);
-        }
+        shelfCrown(part,x,z,h,v);
         break;
       }
       case 'lift':{
@@ -969,7 +970,7 @@ function workshops(T,root,theme,palette,maps){
       case 'beacon':{
         const t=6+v*4.4;
         part('jet',0xe3d3c1,x,h+t*.5,z,1.81,t,1.81);
-        drum(accent,0,t*.61,0,1.86,t*.14);drum(oil,0,t,0,2.4,.39);
+        drum(oil,0,t*.07,0,1.83,.105);drum(oil,0,t,0,2.4,.39);
         part('light',0xffda8c,x,h+t+.82,z,1.56,1.31,1.54);
         for(let i=0;i<6;i++)box(oil,.83*Math.cos(i*TAU/6),t+.85,.83*Math.sin(i*TAU/6),.078,1.36,.078);
         for(let j=0;j<8;j++){

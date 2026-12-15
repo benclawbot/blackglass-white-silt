@@ -956,3 +956,89 @@ test('Field Log retains the last expired call in this section without replaying 
  a.click('retry');state.phase=1;state.caption='';
  a.click('menu');assert.doesNotMatch(a.$('routeHint').textContent,/Last radio/);
 });
+
+test('A temporary graphics loss before the first campaign frame can recover without a reload',()=>{
+ const a=run({chapter:'reservoir',touch:true,quiet:true});
+ const renderer=a.get().renderer,canvas=renderer.domElement;
+ canvas.emit('webglcontextlost');
+ a.step(); // The original frame was already queued; it must not draw.
+ assert.equal(renderer.renders,0);
+ assert.equal(a.$('start').disabled,true);
+ assert.equal(a.$('loadRetry').hidden,false);
+ assert.match(a.$('state').textContent,/Waiting to recover/i);
+ canvas.emit('webglcontextrestored');
+ a.step(); // Rebuild the graphics helpers, but no motion or playable frame yet.
+ assert.equal(renderer.renders,0);
+ assert.equal(a.$('start').disabled,true);
+ a.step();
+ assert.equal(renderer.renders,1);
+ assert.equal(a.$('start').disabled,false);
+ assert.equal(a.$('loadRetry').hidden,true);
+ a.click('start');a.step(3);
+ assert.equal(a.get().mode,'play');
+ assert.equal(a.$('captureId').textContent,'WS / 07');
+});
+
+test('the larger survey is a paused, recoverable snapshot; Back and Escape restore the same Field Log',()=>{
+ const a=run({chapter:'relay'}),{$,get,click,key}=a;
+ a.start();a.wait(.3);click('menu');
+ const elapsed=get().mission.state.elapsed,clue=$('routeHint').textContent;
+ const path=get().player.z;
+ const focused=[];
+ $('mapOpen').focus=()=>focused.push('mapOpen');
+ $('mapClose').focus=()=>focused.push('mapClose');
+ for(const method of ['button','escape','restore']){
+  click('mapOpen');assert.equal($('mapOpen')['aria-expanded'],'true');
+  assert.equal($('mapClose').hidden,false);
+  assert.equal($('surveyName').textContent,'01 / Dead Air');
+  assert.equal($('surveyKey').hidden,false);
+  key('KeyP');a.step(4);assert.equal(get().mode,'pause');
+  if(method==='restore'){
+   const canvas=get().renderer.domElement;
+   canvas.emit('webglcontextlost');canvas.emit('webglcontextrestored');a.step();
+   assert.equal(get().mode,'pause');assert.equal($('mapClose').hidden,false);
+  }
+  assert.equal(focused.at(-1),'mapClose');
+  if(method==='escape')key('Escape');else click('mapClose');
+  assert.equal(focused.at(-1),'mapOpen');
+  assert.equal($('routeHint').textContent,clue);
+  assert.equal(get().mission.state.elapsed,elapsed);assert.equal(get().player.z,path);
+ }
+ click('optionsToggle');$('mapOpen').emit('click');assert.equal($('mapClose').hidden,true);
+ click('optionsToggle');click('retry');assert.equal(get().mode,'play');
+});
+
+test('retrying at the entrance starts a fresh clock; a real checkpoint carries time until a deliberate restart',()=>{
+ const a=run(),{$,get,click}=a;a.start();
+ const state=get().mission.state;
+ function fail(checkpoint){
+  state.screen='fail';state.elapsed=43;state.phase=state.checkpoint=checkpoint;
+  a.step();assert.equal(get().mode,'fail');
+ }
+ fail(0);assert.equal($('reset').hidden,true);
+ assert.equal($('retry').textContent,'RETRY MISSION');
+ click('retry');click('menu');assert.equal($('runClock').textContent,'0:00');
+ click('retry');fail(1);assert.equal($('reset').hidden,false);
+ assert.equal($('retry').textContent,'RETRY CHECKPOINT');
+ click('retry');click('menu');assert.equal($('runClock').textContent,'0:43');
+ click('reset');click('menu');assert.equal($('runClock').textContent,'0:00');
+});
+
+test('opening the survey at mission end retains the comparison, does not rewrite a record, and keeps NEXT available',()=>{
+ const writes=[];
+ const a=run({chapter:'relay',storage:{
+  getItem:key=>key.endsWith('times:1')?'{"relay":90}':null,
+  setItem:(key,value)=>writes.push([key,value])
+ }});
+ a.start();
+ const state=a.get().mission.state;
+ state.elapsed=72.5;state.screen='win';a.step();
+ const next=a.$('campaignNext').textContent,count=writes.length;
+ assert.equal(a.get().mode,'win');
+ assert.equal(a.$('runDetail').textContent,'Dead Air · 1 / 10 sectors cleared');
+ assert.equal(a.$('mapClose')['aria-label'],'Back to results');
+ assert.equal(a.$('runClock').textContent,'1:12 · New best −0:18');
+ a.click('mapOpen');a.wait(.4);a.click('mapClose');
+ assert.equal(a.$('campaignNext').textContent,next);assert.equal(a.get().mode,'win');
+ assert.equal(writes.length,count);assert.equal(a.$('runClock').textContent,'1:12 · New best −0:18');
+});

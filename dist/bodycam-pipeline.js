@@ -67,46 +67,67 @@ export function captureClock(seconds){
 // Optional GPU timing samples both parts of the same frame, in consecutive
 // queries. The queries are rare and are read only after becoming available.
 export function createCaptureGpuMeter(gl,onSample){
-  const extension=gl?.getExtension?.('EXT_disjoint_timer_query_webgl2');
-  if(!extension||!gl.createQuery)return null;
+  let extension;
+  try{extension=gl?.getExtension?.('EXT_disjoint_timer_query_webgl2')}catch{return null}
+  if(!extension||typeof gl.createQuery!=='function')return null;
   const target=extension.TIME_ELAPSED_EXT;
   let world=null,optic=null,active=false,enabled=true,countdown=35;
-  let baseOutput=0,endPair=false;
+  let baseOutput=false,endPair=false,waiting=0;
+  // Timer instrumentation is optional. A reset can interrupt either half,
+  // and a lost context may reject even the cleanup calls.
+  function end(){
+    if(!active)return false;
+    active=false;
+    try{gl.endQuery(target);return true}catch{enabled=false;return false}
+  }
+  function release(query){
+    if(!query)return;
+    try{gl.deleteQuery(query)}catch{enabled=false}
+  }
   function clear(){
-    if(world)gl.deleteQuery(world);
-    if(optic)gl.deleteQuery(optic);
-    world=optic=null;baseOutput=0;active=endPair=false;
+    end();release(world);release(optic);
+    world=optic=null;baseOutput=endPair=false;waiting=0;
+  }
+  function disable(){
+    enabled=false;clear();return false;
   }
   function prime(){
-    if(!enabled)return false;
+    if(!enabled||active||baseOutput)return false;
     try{
       if(endPair){
+        // Some drivers never publish results after a GPU reset. Stop
+        // polling after 120 eligible frames; cadence adaptation still runs.
+        if(++waiting>120)return disable();
         if(!gl.getQueryParameter(optic,gl.QUERY_RESULT_AVAILABLE)||
            !gl.getQueryParameter(world,gl.QUERY_RESULT_AVAILABLE))return false;
-        const disjoint=gl.getParameter(extension.GPU_DISJOINT_EXT);
-        const base=gl.getQueryParameter(world,gl.QUERY_RESULT);
-        const extra=gl.getQueryParameter(optic,gl.QUERY_RESULT);
-        if(!disjoint&&base>0&&extra>=0)onSample(extra/base);
+        if(!gl.getParameter(extension.GPU_DISJOINT_EXT)){
+          const base=gl.getQueryParameter(world,gl.QUERY_RESULT);
+          const extra=gl.getQueryParameter(optic,gl.QUERY_RESULT);
+          if(base>0&&extra>=0)onSample(extra/base);
+        }
         clear();
       }
-      if(--countdown>0)return false;
+      if(!enabled||--countdown>0)return false;
       countdown=50;
       world=gl.createQuery();optic=gl.createQuery();
-      if(!world||!optic){clear();enabled=false;return false;}
+      if(!world||!optic)return disable();
       gl.beginQuery(target,world);active=true;return true;
-    }catch{clear();enabled=false;return false;}
+    }catch{return disable()}
   }
   function endWorld(){
     if(!active)return false;
-    gl.endQuery(target);active=false;baseOutput=1;return true;
+    if(!end())return disable();
+    baseOutput=true;return true;
   }
   function startOptic(){
     if(!baseOutput)return false;
-    gl.beginQuery(target,optic);active=true;return true;
+    baseOutput=false;
+    try{gl.beginQuery(target,optic);active=true;return true}
+    catch{return disable()}
   }
   function finish(valid){
     if(!active)return;
-    gl.endQuery(target);active=false;
+    if(!end())return disable();
     if(valid)endPair=true;
     else clear();
   }

@@ -75,44 +75,75 @@ function bakeWashProbes(T, wash, plant, lamps, bay) {
   const solids=new Uint8Array(size);
   const a=new T.Vector3(), b=a.clone(), c=a.clone();
   const local=new T.Matrix4(), matrix=new T.Matrix4(), v=new T.Vector3();
+  const bounds=new T.Box3(),centre=new T.Vector3(),half=new T.Vector3(),point=new T.Vector3();
+  // In the actual wash this visits more than 100k faces. Stream XYZ
+  // triples straight out of one reusable per-mesh Float32 staging array.
+  // Keep its rounding before both bakes (even on the packed path).
+  function stamp(verts,i,j,k,road) {
+    const ax=verts[i],ay=verts[i+1],az=verts[i+2];
+    const bx=verts[j],by=verts[j+1],bz=verts[j+2];
+    const cx=verts[k],cy=verts[k+1],cz=verts[k+2];
+    if(Math.min(ax,bx,cx)>=W||Math.max(ax,bx,cx)<0||
+       Math.min(ay,by,cy)>=H||Math.max(ay,by,cy)<0||
+       Math.min(az,bz,cz)>=D||Math.max(az,bz,cz)<0)return;
+    if(!road)bay.stamp(a.set(ax,ay,az),b.set(bx,by,bz),c.set(cx,cy,cz));
+    let dx=bx-ax,dy=by-ay,dz=bz-az;
+    let gx=cx-ax,gy=cy-ay,gz=cz-az;
+    const ux=dy*gz-dz*gy,uy=dz*gx-dx*gz,uz=dx*gy-dy*gx;
+    const area2=ux*ux+uy*uy+uz*uz;
+    const m2=Math.max(dx*dx+dy*dy+dz*dz,gx*gx+gy*gy+gz*gz);
+    if(area2<.044*m2 || m2<.3)return;
+    // Barycentric scan lines, spaced no more than 3/4 cell. Thin cable
+    // runs below the voxel resolution must not turn into opaque walls.
+    const n=Math.ceil(Math.sqrt(m2)*1.42),q=1/n;
+    dx*=q;dy*=q;dz*=q;gx*=q;gy*=q;gz*=q;
+    for(let t=0;t<=n;t++){
+      let x=ax+dx*t,y=ay+dy*t,z=az+dz*t;
+      for(let s=t;s<=n;s++,x+=gx,y+=gy,z+=gz){
+        if(x>=0 && x<W && y>=0 && y<H && z>=0 && z<D)
+          solids[(x|0)+(z|0)*W+(y|0)*plane]=1;
+      }
+    }
+  }
   function raster(o) {
     if(!(o.material?.isMeshStandardMaterial || o.name==='Rime-blackened trunks') || o.material.transparent ||
        /^(West gate|East gate|Six-vane impeller|Porcelain switch grip)/.test(o.name))return;
     const pos=o.geometry.attributes.position, idx=o.geometry.index?.array;
-    const count=idx?.length||pos.count;
+    const road=o.name==='Wet aggregate, silt and slush';
+    const packed=pos.array instanceof Float32Array&&pos.itemSize===3&&!pos.isInterleavedBufferAttribute;
     const verts=new Float32Array(pos.count*3);
+    if(o.isInstancedMesh){
+      bounds.setFromBufferAttribute(pos);
+      bounds.getCenter(centre);bounds.getSize(half).multiplyScalar(.5);
+    }
     for(let j=0;j<(o.isInstancedMesh?o.count:1);j++) {
       if(o.isInstancedMesh){o.getMatrixAt(j,local);matrix.multiplyMatrices(o.matrixWorld,local)}
       else matrix.copy(o.matrixWorld);
-      for(let k=0;k<pos.count;k++){
+      const e=matrix.elements;
+      const affine=e[3]===0&&e[7]===0&&e[11]===0&&e[15]===1;
+      // A transformed box can miss the entire 16 × 6.4 × 96 m field.
+      // Project each half-axis, plus 1 mm for the staging array rounding.
+      // Rotations, negative scales and non-uniform scale all remain valid.
+      if(affine&&o.isInstancedMesh){
+        point.copy(centre).applyMatrix4(matrix);
+        if(Math.abs(point.x)>8.001+Math.abs(e[0])*half.x+Math.abs(e[4])*half.y+Math.abs(e[8])*half.z||
+           Math.abs(point.y-1.2)>3.201+Math.abs(e[1])*half.x+Math.abs(e[5])*half.y+Math.abs(e[9])*half.z||
+           Math.abs(point.z+32)>48.001+Math.abs(e[2])*half.x+Math.abs(e[6])*half.y+Math.abs(e[10])*half.z)continue;
+      }
+      if(affine&&packed){
+        const points=pos.array;
+        for(let k=0;k<verts.length;k+=3){
+          const x=points[k],y=points[k+1],z=points[k+2];
+          verts[k]=(e[0]*x+e[4]*y+e[8]*z+e[12]+8)*5;
+          verts[k+1]=(e[1]*x+e[5]*y+e[9]*z+e[13]+2)*5;
+          verts[k+2]=(e[2]*x+e[6]*y+e[10]*z+e[14]+80)*5;
+        }
+      }else for(let k=0;k<pos.count;k++){
         v.fromBufferAttribute(pos,k).applyMatrix4(matrix);
         v.set((v.x+8)*5,(v.y+2)*5,(v.z+80)*5).toArray(verts,3*k);
       }
-      for(let i=0;i<count;i+=3) {
-        a.fromArray(verts,3*(idx?idx[i]:i));
-        b.fromArray(verts,3*(idx?idx[i+1]:i+1));
-        c.fromArray(verts,3*(idx?idx[i+2]:i+2));
-        if(Math.min(a.x,b.x,c.x)>=W||Math.max(a.x,b.x,c.x)<0||
-           Math.min(a.y,b.y,c.y)>=H||Math.max(a.y,b.y,c.y)<0||
-           Math.min(a.z,b.z,c.z)>=D||Math.max(a.z,b.z,c.z)<0)continue;
-        if(o.name!=='Wet aggregate, silt and slush')bay.stamp(a,b,c);
-        b.sub(a);c.sub(a);
-        // Barycentric scan lines, spaced no more than 3/4 cell. Thin cable
-        // runs below the voxel resolution must not turn into opaque walls.
-        const ux=b.y*c.z-b.z*c.y,uy=b.z*c.x-b.x*c.z,uz=b.x*c.y-b.y*c.x;
-        const area2=ux*ux+uy*uy+uz*uz;
-        const m2=Math.max(b.lengthSq(),c.lengthSq());
-        if(area2<.044*m2 || m2<.3)continue;
-        const n=Math.ceil(Math.sqrt(m2)*1.42);
-        b.multiplyScalar(1/n);c.multiplyScalar(1/n);
-        for(let t=0;t<=n;t++){
-          let x=a.x+b.x*t,y=a.y+b.y*t,z=a.z+b.z*t;
-          for(let s=t;s<=n;s++,x+=c.x,y+=c.y,z+=c.z){
-            if(x>=0 && x<W && y>=0 && y<H && z>=0 && z<D)
-              solids[(x|0)+(z|0)*W+(y|0)*plane]=1;
-          }
-        }
-      }
+      if(idx)for(let i=0;i<idx.length;i+=3)stamp(verts,3*idx[i],3*idx[i+1],3*idx[i+2],road);
+      else for(let i=0;i<verts.length;i+=9)stamp(verts,i,i+3,i+6,road);
     }
   }
   for(const root of [wash,plant])if(root){root.updateWorldMatrix(true,true);root.traverse(raster)}
@@ -128,7 +159,9 @@ function bakeWashProbes(T, wash, plant, lamps, bay) {
   }
   // Visibility from the actual filament, not an orange decal on the ground.
   // Sources have disjoint ranges. Ignore the mounting cage at the first step.
-  const blocked=new Uint8Array(size);
+  // Store visibility directly in green. No 1.2 MB staging image and
+  // no second full-size copy when interleaving it with cavity.
+  const row=(y,z)=>2*((y%16)*W+(z+(y>=16?D:0))*W*16);
   for(const lamp of lamps) {
     const lx=(lamp.x+8)*5, ly=(lamp.y+2)*5, lz=(lamp.z+80)*5;
     if(lamp.w<=.01)continue;
@@ -140,16 +173,16 @@ function bakeWashProbes(T, wash, plant, lamps, bay) {
       const n=Math.sqrt(rr), u=dx/n,v=dy/n,w=dz/n;
       for(let s=1.90;s<n-.54;s+=.86) {
         if(solids[((lx+u*s)|0)+((lz+w*s)|0)*W+((ly+v*s)|0)*plane]){
-          blocked[x+z*W+y*plane]=255;break;
+          probes[row(y,z)+2*x+1]=255;break;
         }
       }
     }
   }
   for(let y=0;y<H;y++)for(let z=0;z<D;z++) {
-    let p=2*((y%16)*W+(z+(y>=16?D:0))*W*16);
+    let p=row(y,z);
     let i=y*plane+z*W;
     for(let x=0;x<W;x++,i++,p+=2){
-      probes[p]=Math.min(255,8*cavity[i]);probes[p+1]=blocked[i];
+      probes[p]=Math.min(255,8*cavity[i]);
     }
   }
   const tex=new T.DataTexture(probes,W*16,D*2,T.RGFormat);

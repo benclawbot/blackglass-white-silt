@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {captureStrength,captureFov,createCapturePressure,updateMeter,captureClock} from '../dist/bodycam-pipeline.js';
+import {captureStrength,captureFov,createCapturePressure,createCaptureGpuMeter,updateMeter,captureClock} from '../dist/bodycam-pipeline.js';
 
 test('FIELD CAM and reduced motion bypass capture presentation',()=>{
  assert.equal(captureStrength(false,false,1),0);
@@ -62,4 +62,62 @@ test('menu and rotation breaks do not promote a struggling lens or credit paused
  for(let n=0;n<660;n++)budget.sample(16.6);
  assert.equal(budget.tier,1);
  budget.reset();assert.equal(budget.tier,2);
+});
+
+function meterTest(){
+ const readings=[];
+ let issued=0,closed=0,reads=0,deleted=0,active=false;
+ const gl={
+  QUERY_RESULT_AVAILABLE:1,QUERY_RESULT:2,
+  getExtension:()=>({TIME_ELAPSED_EXT:3,GPU_DISJOINT_EXT:4}),
+  getParameter:()=>false,
+  createQuery:()=>({id:++issued}),
+  deleteQuery(){deleted++},
+  beginQuery(){active=true},
+  endQuery(){closed++;active=false},
+  getQueryParameter(q,what){
+   if(what===this.QUERY_RESULT_AVAILABLE)return true;
+   reads++;return q.id%2?5000:600;
+  }
+ };
+ const m=createCaptureGpuMeter(gl,x=>readings.push(x));
+ function advance(n){
+  for(let i=0;i<n;i++)if(m.prime())return true;
+  return false;
+ }
+ return {m,gl,readings,advance,count:()=>({issued,closed,reads,deleted,active})};
+}
+test('paired GPU diagnostics reject interrupted, disjoint and stale samples without a blocking read',()=>{
+ const {m,gl,readings,advance,count}=meterTest();
+ assert.ok(advance(35));m.reset();
+ assert.deepEqual(count(),{issued:2,closed:1,reads:0,deleted:2,active:false});
+ assert.ok(advance(35));m.endWorld();m.startOptic();m.finish(true);
+ assert.ok(advance(50));assert.deepEqual(readings,[.12]);
+ gl.getParameter=()=>true;
+ m.endWorld();m.startOptic();m.finish(true);
+ assert.ok(advance(50));assert.equal(count().reads,2);
+ let polls=0;
+ gl.getQueryParameter=()=>{polls++;return false};
+ m.endWorld();m.startOptic();m.finish(true);
+ assert.equal(advance(600),false);
+ assert.equal(polls,120);assert.equal(count().deleted,8);
+ assert.deepEqual(readings,[.12]);
+});
+test('a lost optional timer extension cannot interrupt the foreground or lens drawing sequence',()=>{
+ const fail=()=>{throw Error('Timer unavailable')};
+ assert.equal(createCaptureGpuMeter({getExtension:fail}),null);
+ for(const stage of ['endWorld','startOptic','finish','reset']){
+  const {gl,m,advance,count}=meterTest();
+  assert.ok(advance(35));
+  if(stage==='endWorld')gl.endQuery=fail;
+  m.endWorld();
+  if(stage==='startOptic')gl.beginQuery=fail;
+  m.startOptic();
+  if(stage==='finish')gl.endQuery=fail;
+  m.finish(true);
+  if(stage==='reset')gl.deleteQuery=fail;
+  m.reset();
+  assert.equal(advance(100),false);
+  assert.equal(count().issued,2);
+ }
 });

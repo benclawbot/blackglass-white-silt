@@ -1,9 +1,9 @@
 // A dedicated manager for base terrain: the optional outcrops have their
 // own loader and must never move this gate or change its denominator.
-export function createSceneLoad(T, get, raf) {
+export function createSceneLoad(T, get, raf, visible=()=>true) {
   const button=get('start'), meter=get('load'), state=get('state'), retry=get('loadRetry');
   const manager=new T.LoadingManager();
-  let pending=false, stopped=false, queued=false, tasks;
+  let pending=false, stopped=false, queued=false, paused=false, tasks;
   button.disabled=true;
   state.textContent='Building scene…';
 
@@ -15,14 +15,15 @@ export function createSceneLoad(T, get, raf) {
     if(retry)retry.hidden=false;
   }
   function firstFrame() {
-    if(stopped||queued)return;
+    if(stopped||paused||queued||pending||!tasks||!visible())return;
     queued=true;
     state.textContent='Rendering first frame…';
     raf(ts=>{
-      if(stopped)return;
+      queued=false;
+      if(stopped||paused||!visible())return;
       try {
         tasks.render(ts);
-        if(stopped)return;
+        if(stopped||paused)return;
         tasks.playable();
       } catch(error) {
         fail('Graphics unavailable. Reload to retry.');
@@ -44,7 +45,7 @@ export function createSceneLoad(T, get, raf) {
     // Engine + images + first frame. These are jobs, not a byte estimate.
     meter.max=total+2;
     meter.value=done+1;
-    if(done<total)state.textContent='Loading terrain · '+done+' / '+total;
+    if(done<total&&!paused)state.textContent='Loading terrain · '+done+' / '+total;
   };
   manager.onLoad=()=>{
     pending=false;
@@ -59,7 +60,7 @@ export function createSceneLoad(T, get, raf) {
     if(stopped||tasks)return;
     if(pending){
       tasks={render,playable,detail};
-      state.textContent='Loading terrain…';
+      if(!paused)state.textContent='Loading terrain…';
     }else{
       // Synchronous loaders have no asynchronous image queue: preserve
       // preloading for the standalone offline renderer in this case.
@@ -68,5 +69,21 @@ export function createSceneLoad(T, get, raf) {
       firstFrame();
     }
   }
-  return {manager,prepared,fail};
+  function suspendContext() {
+    if(stopped)return false;
+    paused=true;
+    state.textContent='Graphics paused. Waiting to recover…';
+    if(retry)retry.hidden=false;
+    return true;
+  }
+  function resumeContext() {
+    if(stopped||!paused)return false;
+    paused=false;
+    if(queued)state.textContent='Rendering first frame…';
+    else if(pending||!tasks)state.textContent=pending?'Loading terrain…':'Building scene…';
+    else firstFrame();
+    // Keep Reload available until the first successful frame.
+    return true;
+  }
+  return {manager,prepared,fail,suspendContext,resumeContext,visibleAgain:firstFrame};
 }

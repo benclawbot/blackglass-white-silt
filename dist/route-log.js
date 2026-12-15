@@ -12,6 +12,15 @@ export function routeClock(seconds){
  const elapsed=Math.max(0,Math.floor(seconds||0));
  return Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0');
 }
+// Compare like-for-like whole seconds, just as they are stored locally.
+export function runReadout(seconds,previous,win){
+ const now=routeClock(seconds);
+ if(!previous)return now;
+ if(!win)return now+' · Best '+routeClock(previous);
+ if(seconds===previous)return now+' · Best tied';
+ const delta=seconds-previous;
+ return now+' · '+(delta<0?'New best −':'+')+routeClock(Math.abs(delta))+(delta>0?' vs best':'');
+}
 export function nextSector(levels,completed,index){
  // After a jump into the finale, still offer a way back to unfinished work.
  for(let offset=1;offset<=levels.length;offset++){
@@ -49,6 +58,10 @@ export function createRouteLog(plan){
  function draw(canvas,stops,p,open){
   const ctx=canvas.getContext?.('2d');
   if(!ctx)return;
+  // One sharp paper sheet at either scale. Reset rather than multiply
+  // the transform when returning to a paused route repeatedly.
+  const scale=(canvas.width||300)/300;
+  ctx.setTransform?.(scale,0,0,scale,0,0);
   sheet??=survey(plan,open);
   const {x,y,markers}=sheet;
   ctx.fillStyle='#101d26';ctx.fillRect(0,0,300,300);

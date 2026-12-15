@@ -444,8 +444,10 @@ function createGraph(ctx,initialStrength){
     if(cursor.target!==cursor.speed)gainTo(src.playbackRate,cursor.target,motorTau);
     loops.push({src,vol,pos,tone,cursor});
   }
+  let freshBeds=false;
   function start(){
     if(loops.length)return;
+    freshBeds=true;
     loop('drift',.961,-.69,0);loop('drift',1.036,.69,5.7);
     loop('fan',.91,0,0,body);
   }
@@ -474,6 +476,13 @@ function createGraph(ctx,initialStrength){
     if(reset)cursors.length=0;
     condition(1);
   }
+  function placeBed(param,value,time){
+    // New nodes start silent. Seed their real bearing and colour before
+    // fading in; a resumed room must not swing in from a default pose.
+    if(!freshBeds)gainTo(param,value,time);
+    else if(param.setValueAtTime)param.setValueAtTime(value,now());
+    else param.value=value;
+  }
   function beds(t,indoors,generator,pitch,bearing,opening,cutoff,wind=1,drive=0,handoff=false){
     if(!loops.length)return;
     const [l,r,m]=loops;
@@ -488,35 +497,39 @@ function createGraph(ctx,initialStrength){
     const tone=(.82+.31*front)*Math.pow(.117,indoors);
     gainTo(l.vol.gain,.072*wet*(1+sweep)*(1-.5*Math.max(0,opening)),.135);
     gainTo(r.vol.gain,.068*wet*(1-sweep)*(1+.5*Math.min(0,opening)),.16);
-    gainTo(l.tone.frequency,5620*tone,.10);gainTo(r.tone.frequency,5090*tone,.10);
+    placeBed(l.tone.frequency,5620*tone,.10);placeBed(r.tone.frequency,5090*tone,.10);
     if(l.pos.pan){
       const width=(.69-.415*indoors)*(1-.46*strength);
       const side=clamp(opening*(1-.26*strength),width-1,1-width);
-      gainTo(l.pos.pan,side-width,.108);gainTo(r.pos.pan,side+width,.108);
+      placeBed(l.pos.pan,side-width,.108);placeBed(r.pos.pan,side+width,.108);
     }
     // A new location is not a moving machine. Change the bearing in a
     // short dip rather than sweeping the audible motor across both ears.
-    if(handoff){
+    if(handoff&&!freshBeds){
       const at=now();
       m.vol.gain.setTargetAtTime(0,at,.014);
       m.vol.gain.setTargetAtTime(generator,at+.072,.131);
     }else gainTo(m.vol.gain,generator,.131);
     advance(m.cursor,now());m.cursor.target=pitch;
     gainTo(m.src.playbackRate,pitch,motorTau);
-    gainTo(m.tone.frequency,cutoff,.096);
+    placeBed(m.tone.frequency,cutoff,.096);
     if(m.pos.pan){
       const side=bearing*(1-.36*strength);
-      if(handoff)m.pos.pan.setTargetAtTime(side,now()+.032,.012);
-      else gainTo(m.pos.pan,side,.108);
+      if(handoff&&!freshBeds)m.pos.pan.setTargetAtTime(side,now()+.032,.012);
+      else placeBed(m.pos.pan,side,.108);
     }
+    freshBeds=false;
     gainTo(yard.gain,.29-indoors*.251,.088);gainTo(room.gain,.47*indoors,.076);
   }
   function audible(active){
     const at=now(),gain=main.gain;
     gain.cancelScheduledValues(at);
     if(active){
-      // A same-quantum resume must not cancel the mute before it starts.
-      if(gain.setValueAtTime)gain.setValueAtTime(0,at);
+      // Retrying during a terminal cue can land mid-wave. Fade down
+      // inside the existing stop window instead of chopping that sample.
+      // A frozen clock has no live tail and must start at zero.
+      if(fadeEnd>at)gain.setTargetAtTime(0,at,.002);
+      else if(gain.setValueAtTime)gain.setValueAtTime(0,at);
       gain.setTargetAtTime(.94,Math.max(at,fadeEnd),.015);
     }else gain.setTargetAtTime(0,at,.008);
   }
@@ -787,10 +800,12 @@ export function createSoundscape({muted=false,contextFactory=null,sector=null,op
     }
     const yaw=(p.heading||0)-prev.heading;
     const angle=Math.atan2(Math.sin(yaw),Math.cos(yaw));
-    nextTurn+=Math.abs(angle);
+    // A sustained turn tensions the strap. Opposite look jitter
+    // cancels out and a blocked accent must not sound once at rest.
+    nextTurn=nextTurn*Math.max(0,1-2.2*dt)+angle;
     fabricCooldown-=dt;
-    if(nextTurn>.74&&fabricCooldown<=0){
-      graph.clip(choose('cloth'),.085*(1+.45*micStrength),angle>0?-.17:.17,.8+Math.random()*.12,1);
+    if(Math.abs(nextTurn)>.74&&nextTurn*angle>0&&fabricCooldown<=0){
+      graph.clip(choose('cloth'),.085*(1+.45*micStrength),nextTurn>0?-.17:.17,.8+Math.random()*.12,1);
       nextTurn=0;fabricCooldown=.59;
     }
     lastSpeed=speed;

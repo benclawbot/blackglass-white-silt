@@ -419,3 +419,22 @@ Layouts, timing, and mission rules are unchanged.
   framing. Reduced-motion and Field Cam behavior are unchanged.
 - Hidden views avoid unnecessary rendering. Browser and render checks use
   software; this is not a physical Android FPS measurement.
+
+## V31: The route at a glance, the terrain up close
+
+[Build brief](docs/V31-BUILD-BRIEF.md). White Silt remains solo. Mission
+rules, routes, level collision and the V30 skyline art are retained.
+
+- Open the Field Log to inspect a larger route map, the recent path and
+  explicit station states without advancing the mission. Retry labels
+  now distinguish a checkpoint from a fresh start.
+- Near-field ice, lighthouse coatings and wind farm fixtures have
+  distinct material and silhouette detail. Crew wear reads more clearly
+  against the light.
+- Cold launch can recover from a temporary graphics interruption without
+  downloading the same scene again. Controls open only after a successful
+  fresh frame. Reload is still available if recovery cannot complete.
+- Audio returns at the prior room position after a pause. Quick retries
+  fade a closing sound instead of cutting the waveform at the boundary.
+- The quarry's lighting bake avoids unnecessary staging while retaining
+  the same atlas data. Software checks do not establish Android FPS.

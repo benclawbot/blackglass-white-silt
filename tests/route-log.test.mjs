@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createRouteLog,stopsFor,routeClock,nextSector} from '../dist/route-log.js';
+import {createRouteLog,stopsFor,routeClock,runReadout,nextSector} from '../dist/route-log.js';
 import {CAMPAIGN_LEVELS as levels} from '../dist/campaign-levels.js';
 import {createCampaignMission,sectorGrid} from '../dist/campaign-mission.js';
 
@@ -64,4 +64,24 @@ test('all ten static surveys project the authored landmarks, not actors, and onl
   log.draw(canvas,stops,p,open);assert.equal(openCount,count);
   log.draw({getContext:()=>null},stops,p,open);
  }
+});
+
+test('same-device debrief compares whole clocks and never invents a time difference at first clear',()=>{
+ assert.equal(runReadout(82,undefined,true),'1:22');
+ assert.equal(runReadout(81,82,false),'1:21 · Best 1:22');
+ assert.equal(runReadout(81,82,true),'1:21 · New best −0:01');
+ assert.equal(runReadout(82,82,true),'1:22 · Best tied');
+ assert.equal(runReadout(173,82,true),'2:53 · +1:31 vs best');
+});
+
+test('reading-size and thumbnail share one high density route, with no accumulating transform',()=>{
+ const plan=levels[0],log=createRouteLog(plan),p={x:0,z:6};
+ const marks=stopsFor(plan,createCampaignMission(plan).restart());
+ const transforms=[];
+ const ctx=new Proxy({setTransform:(...args)=>transforms.push(args)},{get:(target,key)=>target[key]??(()=>{})});
+ const canvas={width:600,getContext:()=>ctx};
+ log.start(p);
+ for(let step=0;step<3;step++)log.draw(canvas,marks,p);
+ assert.deepEqual(transforms,Array.from({length:3},()=>[2,0,0,2,0,0]));
+ assert.equal(log.length,1);
 });

@@ -225,11 +225,15 @@ function shape(T,r,kind) {
           const edge=bevel?(k===0||k===wide||!j||j===high):false;
           const p=project(a,y,edge?(turn?-.005:depth*.62):depth);
           let U=a*.45+state,V=y*3.4+state*.68;
-          if(line>=0){
+          if(line>=0&&line<=3){
             const across=width*.10>(y1-y0);
             U=trimU(line,across?t:u+.5);
             V=across?a*(line===2?.33:1.07):y*(line===1?5.:7.6);
           }
+          // Spare wrapping UV charts on the rear flap and compression
+          // straps. Follow the same projection, seam and bone weights.
+          if(line===4){U=32+u+.5;V=t+(runner?0:heavy?4:storm?6:2)}
+          if(line===5){U=trimU(0,u+.5)-64;V=t}
           add(primary,p,U,V,p[3]*(edge?.67:1),secondary,mixTo(y),0,mat===0?panel(color):0);
           strip(mat,wide,j,k);
         }
@@ -385,19 +389,18 @@ function shape(T,r,kind) {
         p[2]-=.033*top*back;
       }
     }});
-  pack(storm?0x9e5931:heavy?0x545450:chest,.296,.404,Math.PI,Math.PI,2.29,.015,0,10,4,0,true);
+  pack(storm?0x9e5931:heavy?0x545450:chest,.296,.404,Math.PI,Math.PI,2.29,.015,0,10,4,0,true,4);
   // Reuse the two existing 8-by-1 ribbons lengthwise. Each has the
   // stitched webbing UV band, a dark slide and a worn keeper loop.
   for(const s of [-1,1]){
     const start=pos.length/3;
-    pack(strap,.092,heavy?.462:.416,Math.PI+s*(runner?.62:.53),Math.PI+s*.67,.236,.022,0,1,13,0,false,0);
+    pack(strap,.092,heavy?.462:.416,Math.PI+s*(runner?.62:.53),Math.PI+s*.67,.236,.022,0,1,13,0,false,5);
     for(let i=start;i<pos.length/3;i++){
       const row=(i-start)>>1;
       if(row===0||row===8)pos[3*i+2]+=.033;
-      if(row===2||row===5)c.setHex(storm?0xc5b481:runner?0xc48c5b:0x9c9280);
-      else if(row===3)c.setHex(0x211f1d);
+      if(row===2||row===5)c.setHex(storm?0x99865c:runner?0x90724b:0x7c7366);
       else c.setHex(heavy?0x645d4c:0x5d5247);
-      const value=row===5?1.18:.87;
+      const value=row===5?1.06:.87;
       col[3*i]=c.r*value;col[3*i+1]=c.g*value;col[3*i+2]=c.b*value;
     }
   }
@@ -406,8 +409,10 @@ function shape(T,r,kind) {
   // Do this once on the existing skeleton, not in a cloth update loop.
   for(let i=packBegin;i<pos.length/3;i++){
     const x=pos[3*i],y=pos[3*i+1]-r.at[torso][1],top=y>.253;
-    const share=top?.096*fall(y,.253,.44)*fall(abs(x),.012,.118)
-      :(heavy?.19:runner?.105:.155)*fall(.253-y,0,.17);
+    // Keep a little clearance when a planted turn and a sudden stop
+    // overlap. A heavy lower corner was stretching through its belt.
+    const share=top?.111*fall(y,.253,.44)*fall(abs(x),.012,.118)
+      :(heavy?.157:runner?.102:.142)*fall(.253-y,0,.17);
     si[4*i+1]=top?(x<0?leftArm:rightArm):r.b.hips.userData.n;
     sw[4*i]=1-share;sw[4*i+1]=share;
   }
@@ -838,6 +843,7 @@ export function createCast(T,scene){
   // Very low-budget sky wrap: our primary light is behind the actors. The
   // cold sky reflected from the open wash must also reach fabric in shade.
   function weaveShader(shader){
+    shader.fragmentShader='varying float wsTape;\n'+shader.fragmentShader;
     shader.fragmentShader=shader.fragmentShader
       .replace('#include <map_fragment>',`
         vec4 clothSample=texture2D(map,vMapUv);
@@ -851,7 +857,48 @@ export function createCast(T,scene){
         float threadDye=clothSample.b*thread*(.57+.58*grain.b);
         diffuseColor.rgb=threadDye*diffuseColor.rgb+
           vec3(.037,.042,.046)*salt*(.52+thread*.48);
-        if(vMapUv.x< -32.){
+        vec3 wsInlay=vec3(0.);
+        float wsFootprint=max(fwidth(vMapUv.x),fwidth(vMapUv.y));
+        if(vMapUv.x>31.){
+          // Box stitch on a folded flap; a double reflective chevron,
+          // two snap studs and shadow under the lower turned edge.
+          float cut=floor(.5*vMapUv.y);
+          vec2 patchUV=vMapUv-vec2(32.,cut*2.);
+          vec2 d=abs(patchUV-.5);
+          float aa=clamp(.65*wsFootprint,.008,.062);
+          float border=max(d.x*2.19,d.y*2.47);
+          float seam=1.-smoothstep(.018,.022+aa,abs(border-.965));
+          float studs=length((d-vec2(.202,.235))*vec2(2.54,1.));
+          float pin=1.-smoothstep(.046,.055+aa,studs);
+          // Sling, rolled, framed and storm packs each have a different
+          // stripe. Keep each printed mark in the same woven chart.
+          float slope=patchUV.y-(cut<.5?1.52*(patchUV.x-.5):cut<1.5?1.36*d.x:cut<2.5?0.:-1.53*d.x);
+          slope+=cut>2.5?-.13:cut<.5?0.:cut<1.5?.12:0.;
+          float mark=max(abs(slope-.346)-.085,d.x-.14);
+          float inner=max(abs(slope-.621)-.046,d.x-.113);
+          float paint=(1.-smoothstep(-aa,aa,mark))+.84*(1.-smoothstep(-aa,aa,inner));
+          paint*=.19+.81*smoothstep(.51,.85,grain.b);
+          float fade=1.-smoothstep(.09,.34,wsFootprint);
+          diffuseColor.rgb*=.63+.37*smoothstep(.015,.19,patchUV.y);
+          wsInlay=fade*(vec3(.042,.035,.026)*seam+
+            vec3(.29,.26,.19)*pin+mix(vec3(.27,.161,.059),
+              vec3(.237,.267,.246),step(1.5,cut))*paint);
+        }else if(vMapUv.x< -96.){
+          // Webbing passes through a blackened metal slide. Use the
+          // existing woven alpha; subpixel bars fade rather than strobe.
+          float x=abs(fract(vMapUv.x)-.1875)*2.81;
+          float y=abs(vMapUv.y-.396);
+          float lip=max(x-.451,(y-.064)*6.);
+          float frame=1.-smoothstep(-.028,.035,lip);
+          float slot=1.-smoothstep(-.027,.029,max(x-.335,(y-.039)*6.));
+          float keeper=1.-smoothstep(.021,.027,abs(vMapUv.y-.66));
+          float fade=1.-smoothstep(.031,.123,wsFootprint);
+          float crossbar=(1.-smoothstep(.004,.011,y))*slot;
+          float metal=(frame-slot+.6*crossbar)*(.26+.74*smoothstep(.361,.472,vMapUv.y));
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.018,.017,.014),
+            fade*(.69*frame+.51*keeper));
+          wsInlay=vec3(.41,.36,.27)*metal*fade;
+        }else if(vMapUv.x< -32.){
           // Brass teeth, braided-edge topstitch and glancing worn cords.
           // This lives in the alpha chart, compact enough to mip away.
           float u=fract(vMapUv.x);
@@ -860,8 +907,11 @@ export function createCast(T,scene){
           diffuseColor.rgb+=glint*mix(vec3(.095,.083,.070),vec3(.41,.332,.228),brass);
         }
       `)
+      .replace('#include <color_fragment>',`
+        #include <color_fragment>
+        diffuseColor.rgb+=wsInlay;`)
       .replace('#include <roughnessmap_fragment>',`
-        float roughnessFactor=roughness*(.62+.36*napDensity);`)
+        float roughnessFactor=roughness*(.62+.36*napDensity-.12*wsTape);`)
       .replace('#include <normal_fragment_maps>',`
         vec2 slope=(clothSample.rg*2.-vec2(1.00392))*normalScale;
         float scale=vMapUv.x< -32.?.31:1.;
@@ -873,13 +923,27 @@ export function createCast(T,scene){
       // threads never turn into glitter against the haze. Horizon side
       // catches the cold sky; the underside stays grounded.
       vec3 panel=inverseTransformDirection(nonPerturbedNormal,viewMatrix);
-      float edge=1.-clamp(dot(normalize(vViewPosition),nonPerturbedNormal),0.,1.);
+      vec3 viewRay=normalize(vViewPosition);
+      float facing=clamp(dot(viewRay,nonPerturbedNormal),0.,1.);
+      float edge=1.-facing;
       edge*=edge*smoothstep(-.53,.24,panel.y-.31*panel.x);
       float nap=(.51+.49*thread)*(.2+.8*clothSample.b);
       // A broken, broad wet-sky highlight, stronger on the rolled fabric ridges.
       float sheen=clamp(.85-roughnessFactor,.0,.53)*max(0.,airNormal.y+.19);
       outgoingLight+=diffuseColor.rgb*cloud*vec3(.92,.98,1.04)+vec3(.003,.004,.005)
         +vec3(.16,.217,.284)*edge*nap+vec3(.095,.12,.14)*sheen;
+      #if NUM_DIR_LIGHTS > 0
+        // Let low winter sun wrap the key-facing shoulder rather than
+        // outlining the entire character. Work tape reflects sky light
+        // toward the viewer; canvas retains a cooler, broader soft lobe.
+        vec3 keyRay=directionalLights[0].direction;
+        float back=smoothstep(.05,.85,-dot(viewRay,keyRay));
+        float wrapLight=smoothstep(-.48,.42,dot(nonPerturbedNormal,keyRay));
+        float rim=back*wrapLight*(1.-facing)*nap;
+        outgoingLight+=directionalLights[0].color*(
+          .093*rim+diffuseColor.rgb*back*(.17+.23*wrapLight)
+          +wsTape*facing*(.15+.19*cloud)*(.47+.53*clothSample.b));
+      #endif
       #include <opaque_fragment>`);
   }
   // Four stable dye lots across all cuts. Tint the dyed yarn in the vertex
@@ -892,9 +956,10 @@ export function createCast(T,scene){
       shader.uniforms.wsShell={value:shell};
       shader.uniforms.wsTrim={value:trim};
       if(shader.vertexShader)shader.vertexShader=
-        'attribute float coatDye; uniform vec3 wsShell,wsTrim;\n'+shader.vertexShader
+        'attribute float coatDye; uniform vec3 wsShell,wsTrim; varying float wsTape;\n'+shader.vertexShader
           .replace('#include <color_vertex>',`
           #include <color_vertex>
+          wsTape=smoothstep(.73,1.,-coatDye);
           vColor.rgb*=vec3(1.)+max(0.,coatDye)*(wsShell-1.)+max(0.,-coatDye)*(wsTrim-1.);
         `);
     };
@@ -1003,6 +1068,9 @@ export function createCast(T,scene){
           float lightStrip=1.-smoothstep(.006,.027,abs(vMapUv.y-.052));
           float sky=smoothstep(-.18,.65,r.y);
           vec3 tint=mix(vec3(.15,.071,.028),vec3(.091,.153,.196),sky);
+          // Diffuse bounce from the pale ground underneath the glass.
+          // Keep the lower seal and temples dark, not a second sky print.
+          outgoingLight+=diffuseColor.rgb*seal*vec3(.54,.56,.61);
           outgoingLight+=side*(tint*reflection*(.12+.73*sky)+vec3(.006,.004,.002))
             +vec3(.11,.15,.17)*rim;
           outgoingLight+=lensMist*(.012+.165*frost)*vec3(.72,.84,1.);
@@ -1082,7 +1150,7 @@ export function createCast(T,scene){
     const wi=heavy?1.04:runner?.95:1;
     body.scale.set(wi,heavy?1.035:runner?.985:1,wi);
     const h={root,body,floor,b:r.b,lamp,expression,kind,x:a.x,z:a.z,angle:0,first:true,phase,stride:0,vx:0,vz:0,next:phase<3.14159?1:-1,alert:0,sign:phase<3.14159?1:-1,drop:0,hit:0,
-      shoulder:0,cuff:0,fallSide:0,fallPace:0,habit:seed&8?1:-1,
+      shoulder:0,cuff:0,warmth:0,fallSide:0,fallPace:0,habit:seed&8?1:-1,
       exertion:0,respiration:phase,flinch:0,release:0,reaction:0,brace:0,priorHit:0};
     live.set(a.id,h);return h;
   }
@@ -1240,7 +1308,13 @@ export function createCast(T,scene){
       const px=a.x+f.s*tx*.093,pz=a.z-f.s*tz*.093;
       const spreadStep=fall(f.s*lateral,.42,.98)*moving;
       const reach=Math.hypot(f.x-px,f.z-pz),radius=.35-.035*spreadStep+f.lift*.5;
-      if(reach>radius){f.x=px+(f.x-px)*radius/reach;f.z=pz+(f.z-pz)*radius/reach;}
+      if(reach>radius){
+        // The support shoe may have been left outside the swing circle
+        // during a stop and turn. Do not snap it to the new radius on
+        // lift-off: that also teleports the pelvis and the entire pack.
+        const scale=mix(1,radius/reach,fall(t,0,.4));
+        f.x=px+(f.x-px)*scale;f.z=pz+(f.z-pz)*scale;
+      }
       transfer=-f.s*f.arc;
       if(t>=1){
         h.air=null;
@@ -1298,6 +1372,7 @@ export function createCast(T,scene){
     boot.quaternion.copy(b.hips.quaternion).multiply(thigh.quaternion).multiply(knee.quaternion).invert().multiply(sole);
     return toe;
   }
+  const lampSignal=new T.Color(0xff451f),lampHot=new T.Color(0xffe9ae);
   function update(actors,dt,ground,player){
     dt=clamp(Number(dt)||0,0,.12);time+=dt;
     const p=player?.position||player||{},seen=new Set();
@@ -1410,7 +1485,11 @@ export function createCast(T,scene){
       const glance=.22*Math.sin(.94*time+h.phase)*fall(Math.sin(1.89*time+h.phase),.24,.84)*(1-land)*(1-hands)*(1-.86*Math.abs(h.pivot));
       const lead=h.gaze*(1-land);
       const wheel=h.pivot*(1-land),trail=h.flick*(1-land);
-      const chestYaw=(.34*h.chase+.122*wheel)*(1-land);
+      // The shoulder that starts the turn leaves the far strap trailing.
+      // Use the two existing response clocks so the yoke catches up,
+      // passes neutral once and relaxes without a separate cloth simulation.
+      const sling=clamp(1.7*(wheel-trail),-.71,.71)*(1-falling)*wake;
+      const chestYaw=(.34*h.chase+.122*wheel-.078*sling)*(1-land);
       // The face is visible through both visors, so all four garments
       // use the same independent blink/look clock. No extra pose pass.
       {
@@ -1561,10 +1640,10 @@ export function createCast(T,scene){
         const shoulder=(leading?.63:-.13)*h.shoulder;
         const forearm=(leading?.35:.18)*h.cuff;
         arm.position.y=.442+inhale+.031*reflex+.034*pull-.018*s*h.roll*amble;
-        arm.position.z=-.027*reflex+.011*wind+.019*pull;
+        arm.position.z=-.027*reflex+.011*wind+.019*pull+.042*s*sling;
         const armX=mix(-raise+swing-.28*hurt-(brace?.73:.015)*kneel-shoulder+s*.052*catchStep,
           -.10+.074*s*sign,falling)+release*(.46-.137*s*spill-.074*s*sign);
-        const armY=s*(-.105-alert*(leading?.39:.16)*(1-.72*free)+.046*sway-.32*approach*(brace?1:0)
+        const armY=-.093*sling+s*(-.105-alert*(leading?.39:.16)*(1-.72*free)+.046*sway-.32*approach*(brace?1:0)
           -(leading?.23:.05)*check-.12*rest);
         const armZ=s*(.083+.03*walk+.066*Math.abs(wheel)+.061*settle+.044*Math.abs(side)*(1-falling)
           +(leading?.12:.051)*alert+.165*hurt+.55*fold+(.39+.245*s*spill)*land+.13*kneel)+.036*weight;
@@ -1589,8 +1668,12 @@ export function createCast(T,scene){
       patch(h.floor,0,0,-land*.095,.89+land*.44,1.09+land*1.61,.146+.62*land+.058*kneel,sx,sz);
       const glow=h.lamp.color;
       if(dead)glow.setHex(0x302825);else {
-        glow.setHex(pulse>.1?0xffe9ae:hurt>.33?0xffefd4:aggro>.24?0xff451f:heavy?0xe59b52:0xffda8a);
-        glow.multiplyScalar(1.4+4*pulse+alert*(1+.7*Math.sin(12*time+h.phase)));
+        // The work lamp uses the same rise/decay as its wearable.
+        // A threshold switch here flashed white for one frame at low duty.
+        h.warmth=mix(h.warmth,Math.max(pulse,.66*hurt),1-Math.exp(-dt*18));
+        glow.setHex(heavy?0xe59b52:0xffda8a).lerp(lampSignal,fall(alert,.04,.32));
+        glow.lerp(lampHot,fall(h.warmth,.019,.59));
+        glow.multiplyScalar(1.4+4*h.shoulder+alert*(1+.7*Math.sin(12*time+h.phase)));
       }
     }
     for(const [id,h] of live)if(!seen.has(id))discard(h);

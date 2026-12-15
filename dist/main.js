@@ -2,7 +2,7 @@ import * as T from './vendor/three.module.min.js';
 import { buildWorld } from './world.js';
 import { createCast } from './cast.js';
 import { createMission } from './mission.js';
-import { createRouteLog, nextSector, stopsFor, routeClock } from './route-log.js';
+import { createRouteLog, nextSector, stopsFor, routeClock, runReadout } from './route-log.js';
 import { briefFor, stepBrief, posterSurface } from './briefing.js';
 import { CAMPAIGN_LEVELS } from './campaign-levels.js';
 import { buildCampaignWorld } from './campaign-world.js';
@@ -42,7 +42,7 @@ text('captureId','WS / '+currentBrief.number);
 $('world').style.backgroundImage='url("'+currentBrief.picture+'")';
 const titleStill=posterSurface($('titlePreview'),()=>document.createElement('img'));
 const menuStill=posterSurface($('switchStill'),()=>document.createElement('img'));
-let switching=false;
+let switching=false,inspecting=false;
 const completed=new Set();
 const sectorOptions=[];
 const sectorTicks=CAMPAIGN_LEVELS.map(()=>{
@@ -101,7 +101,7 @@ function previewChapter(){
  const record=best[entry?.id||'field'];
  if(record)badge.push('Best '+routeClock(record));
  if(sessionOnly)badge.push('This session only');
- text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V30');
+ text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V31');
  const named=different||!!entry;
  const [firstLine,...rest]=named?info.name.toUpperCase().split(' '):['WHITE','SILT'];
  text('headline',firstLine);text('headlineTail',rest.join(' '));
@@ -131,12 +131,28 @@ function showPanel(){
  $('routeSheet').hidden=settingsOpen||switching;
  $('switchSheet').hidden=settingsOpen||!switching;
 }
+// Expand the paused paper sheet in place. Its canvas and timings are
+// still the snapshot made on pause/finish, never a live tracking view.
+function surveyMode(open,focus=true){
+ if(open&&(end.hidden||$('routeSheet').hidden||document.hidden))return;
+ inspecting=open;
+ end.classList.toggle('inspecting',open);
+ end.setAttribute('aria-label',open?'Route survey':'Mission menu');
+ $('mapOpen').setAttribute('aria-expanded',String(open));
+ $('mapOpen').hidden=open;
+ $('mapClose').hidden=$('surveyKey').hidden=$('surveyName').hidden=!open;
+ end.scrollTop=0;
+ if(focus)$(open?'mapClose':'mapOpen').focus?.();
+}
+$('mapOpen').addEventListener('click',()=>surveyMode(true));
+$('mapClose').addEventListener('click',()=>surveyMode(false));
 function previewSwitch(){
  const selected=CAMPAIGN_LEVELS.findIndex(level=>level.id===$('pauseSelect').value);
  switching=selected!==chapterIndex;
  $('switchLevel').classList.toggle('different',switching);
  $('switchNotice').hidden=!switching||mode==='win';
- text('switchNotice',switching?'Loading ends the current run.':'');
+ const warning=mode==='fail'?'Loading leaves this mission.':'Loading ends the current run.';
+ text('switchNotice',switching?warning:'');
  showPanel();
  if(!switching){menuStill('');return}
  const info=briefFor(CAMPAIGN_LEVELS,selected,originalBrief);
@@ -314,6 +330,7 @@ function syncSound(){
 }
 syncSound();
 function settings(open){
+ if(inspecting)surveyMode(false,false);
  // One shared panel, never two copies of the same control or a modal on top of play.
  $('titleBrief').hidden=$('runBrief').hidden=open;
  end.classList.toggle('configuring',open);
@@ -426,6 +443,9 @@ function updateReadout(s, direction, impact, rounds, resetting){
 }
 function begin(checkpoint=false,event){
  if(!ready||document.hidden)return;
+ // Only a real checkpoint carries time forward. Before the relay
+ // a retry is a fresh run, as is every start at a sector entrance.
+ checkpoint=!!checkpoint&&retryCopy(chapter,mission.state).checkpoint;
  const prior=checkpoint?mission.state.elapsed:0;
  settings(false);graphics.resetMeter();soundscape.start(true);renderBudget.reset();clearInput();mission.restart(checkpoint);
  const s=mission.state.spawn;player.x=s.x;player.z=s.z;player.heading=s.heading??0;player.tilt=0;player.h=sceneWorld.ground(player.x,player.z)+1.54;
@@ -445,7 +465,8 @@ function begin(checkpoint=false,event){
  if(!mobile||event?.pointerType==="mouse")lockLook(event);
 }
 function refreshEnding(){
- text('runDetail',completed.size===CAMPAIGN_LEVELS.length?'All '+completed.size+' sectors cleared':completed.size+' / '+CAMPAIGN_LEVELS.length+' sectors cleared');
+ const tally=completed.size===CAMPAIGN_LEVELS.length?'All '+completed.size:completed.size+' / '+CAMPAIGN_LEVELS.length;
+ text('runDetail',currentBrief.name+' · '+tally+' sectors cleared');
  const upcoming=nextSector(CAMPAIGN_LEVELS,completed,chapterIndex);
  $('campaignNext').hidden=!upcoming;
  if(upcoming)text('campaignNext','NEXT · '+upcoming.title.toUpperCase());
@@ -468,7 +489,9 @@ function showRoute(c,win){
   if(!remember(recordKey,best))sessionOnly=true;
  }
  text('routeTitle',win?'ROUTE COMPLETE':'FIELD LOG');
- text('runClock',[routeClock(seconds),improved&&previous?'New best':previous&&'Best '+routeClock(previous)].filter(Boolean).join(' · '));
+ text('surveyName',currentBrief.number+' / '+currentBrief.name);
+ $('mapClose').setAttribute('aria-label',win?'Back to results':c.screen==='fail'?'Back to retry options':'Back to pause menu');
+ text('runClock',runReadout(seconds,previous,win));
  const previousCall=!chapter&&c.phase===callSection&&recentCall?'Last radio · '+recentCall:'';
  let hint=c.screen==='fail'?retryCopy(chapter,c).detail:c.caption||previousCall||chapter?.brief||originalBrief;
  if(win){
@@ -507,7 +530,7 @@ function slate(next){
  }
  $('runDetail').hidden=false;
  text('retry',next==='pause'?'RESUME':next==='win'?'PLAY AGAIN':retryCopy(chapter,c).action);
- $('reset').hidden=next==='win';
+ $('reset').hidden=win||(next==='fail'&&!retryCopy(chapter,c).checkpoint);
  $('pauseSelect').value=chapter?.id||'';
  previewSwitch();
  end.scrollTop=0;
@@ -806,6 +829,10 @@ function update(ts){
 document.addEventListener('keydown',e=>{
  if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey)return;
  if(e.code==='Tab'&&!end.hidden){cycleDialog(e,end,document.activeElement);return}
+ if(inspecting){
+  if(e.code==='Escape'){e.preventDefault();surveyMode(false)}
+  return;
+ }
  if(e.code==='Escape'&&!$('optionsBody').hidden){
   e.preventDefault();settings(false);$('optionsToggle').focus?.();return;
  }
@@ -969,13 +996,14 @@ $('mute').addEventListener('click',()=>{
  remember(audioKey,soundscape.muted);syncSound();
 });
 $('retry').addEventListener('click',event=>mode==='pause'?resume(event):begin(mode!=='win',event));$('reset').addEventListener('click',event=>begin(false,event));
-const startup=createSceneLoad(T,$,requestAnimationFrame);
+const startup=createSceneLoad(T,$,requestAnimationFrame,()=>!document.hidden);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)startup.visibleAgain()});
 try{
  renderer=new T.WebGLRenderer({antialias:!mobile,alpha:false,powerPreference:'high-performance'});
  // The title can contain a live, parked run. Snapshot the visible menu,
  // not another copy of the simulation, and never resume play on restore.
  function captureMenu(){
-  return {screen:mode,held:!$('continueGame').hidden,settings:!$('optionsBody').hidden,
+  return {screen:mode,held:!$('continueGame').hidden,settings:!$('optionsBody').hidden,inspecting,
    selected:$(mode==='title'?'chapterSelect':'pauseSelect').value,
    focus:document.activeElement?.id};
  }
@@ -991,7 +1019,8 @@ try{
    if(mode==='pause')text('endSummary',(chapter?.title||'Original Field Record')+' · Graphics recovered');
   }
   if(before.settings)settings(true);
-  const fallback=before.settings?'optionsToggle':mode==='title'?
+  else if(before.inspecting)surveyMode(true,false);
+  const fallback=inspecting?'mapClose':before.settings?'optionsToggle':mode==='title'?
    (before.held?'continueGame':$('start').hidden?'chapterGo':'start'):
    $('campaignNext').hidden?'retry':'campaignNext';
   const target=before.screen!=='play'&&before.focus?$(before.focus):null;
@@ -1007,6 +1036,7 @@ try{
  }
  installGraphicsRecovery(renderer.domElement,requestAnimationFrame,{
   lost(){
+   if(!ready&&startup.suspendContext())return {boot:true};
    const before=ready?captureMenu():null;
    graphicsUnavailable();
    return before;
@@ -1026,6 +1056,7 @@ try{
    capturePressure.reset();zoomSize();graphics.reapply?.();graphics.resetMeter();
    scene.traverse(light=>{if(light.isLight&&light.castShadow&&light.shadow)light.shadow.needsUpdate=true;});
    if(renderer.shadowMap?.enabled)renderer.shadowMap.needsUpdate=true;
+   if(before.boot){startup.resumeContext();return}
    if(before.screen==='play')slate('pause');
    else if(before.screen!=='title'){
     // Reattach the existing debrief without awarding a result twice.
@@ -1071,9 +1102,11 @@ try{
  startup.prepared({
   render(ts){
    last=ts;
+   const gl=renderer.getContext?.();
+   if(gl?.isContextLost?.()){startup.suspendContext();return}
    graphics.beginFrame();
    draw(0);
-   if(renderer.getContext?.()?.isContextLost?.())throw Error('Graphics context lost');
+   if(gl?.isContextLost?.())startup.suspendContext();
   },
   playable(){
    renderer.domElement.hidden=false;

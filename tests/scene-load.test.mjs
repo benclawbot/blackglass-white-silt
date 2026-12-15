@@ -111,3 +111,86 @@ test('A slow load gives the player a retry action but never reloads automaticall
   assert.equal(nodes.loadRetry.hidden,false);
   assert.match(nodes.state.textContent,/Engine unavailable/);
 });
+
+test('A temporary context loss during terrain keeps the existing queue and does not unlock early',()=>{
+  for(const restoreFirst of [false,true]){
+    const {start,state,load,boot,calls,frames,tasks,manager}=fixture();
+    manager.itemStart('stone');manager.itemStart('ice');
+    boot.prepared(tasks);
+    assert.equal(boot.suspendContext(),true);
+    if(restoreFirst)assert.equal(boot.resumeContext(),true);
+    manager.itemEnd('stone');
+    if(!restoreFirst)assert.match(state.textContent,/Waiting to recover/);
+    manager.itemEnd('ice');
+    assert.equal(frames.length,restoreFirst?1:0);
+    assert.equal(start.disabled,true);
+    if(!restoreFirst)assert.equal(boot.resumeContext(),true);
+    assert.equal(frames.length,1);
+    frames.shift()(31);
+    assert.deepEqual(calls,[['render',31,true],'begin','outcrops']);
+    assert.equal(start.disabled,false);
+    assert.equal(load.hidden,true);
+  }
+});
+
+test('An interrupted first draw is rendered again exactly once before opening controls',()=>{
+  const {start,state,boot,calls,frames,tasks}=fixture();
+  let lost=false;
+  boot.prepared({...tasks,render(ts){
+    tasks.render(ts);
+    if(!lost){lost=true;boot.suspendContext()}
+  }});
+  frames.shift()(14);
+  assert.deepEqual(calls,['outcrops',['render',14,true]]);
+  assert.equal(start.disabled,true);
+  assert.match(state.textContent,/Waiting to recover/);
+  assert.equal(boot.resumeContext(),true);
+  assert.equal(boot.resumeContext(),false);
+  frames.shift()(55);
+  assert.deepEqual(calls,['outcrops',['render',14,true],['render',55,true],'begin']);
+  assert.equal(start.disabled,false);
+});
+
+test('A terrain failure while graphics are suspended remains fatal after restoration',()=>{
+  const {start,state,boot,calls,frames,tasks,manager}=fixture();
+  manager.itemStart('missing');
+  boot.prepared(tasks);
+  boot.suspendContext();
+  manager.itemError('missing');manager.itemEnd('missing');
+  assert.equal(boot.resumeContext(),false);
+  assert.equal(start.disabled,true);
+  assert.match(state.textContent,/Terrain unavailable/);
+  assert.deepEqual(calls,[]);
+  assert.equal(frames.length,0);
+});
+
+test('Restore before the already queued startup callback does not duplicate that frame',()=>{
+  const {start,boot,frames,tasks,calls}=fixture();
+  boot.prepared(tasks);
+  assert.equal(frames.length,1);
+  assert.equal(boot.suspendContext(),true);
+  assert.equal(boot.resumeContext(),true);
+  assert.equal(frames.length,1);
+  frames.shift()(38);
+  assert.deepEqual(calls,['outcrops',['render',38,true],'begin']);
+  assert.equal(start.disabled,false);
+});
+
+test('A hidden page does not draw the first frame even when a WebView runs queued callbacks',()=>{
+  const nodes={start:{},state:{},load:{},visuals:{}};
+  let open=true,draws=0,starts=0;
+  const frames=[],boot=createSceneLoad(T,id=>nodes[id],fn=>frames.push(fn),()=>open);
+  boot.prepared({render(){draws++},playable(){starts++}});
+  open=false;
+  frames.shift()(21);
+  assert.equal(draws,0);
+  assert.equal(nodes.start.disabled,true);
+  boot.visibleAgain();assert.equal(frames.length,0);
+  open=true;
+  boot.visibleAgain();boot.visibleAgain();
+  assert.equal(frames.length,1);
+  frames.shift()(67);
+  assert.equal(draws,1);
+  assert.equal(starts,1);
+  assert.equal(nodes.start.disabled,false);
+});

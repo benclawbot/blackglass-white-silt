@@ -78,18 +78,27 @@ export function createMobileEdges(T,renderer){
 // twice a second without synchronizing, including water, world and foreground.
 // Use actual rAF intervals as a separate guard against CPU/driver contention.
 export function createEdgeBudget(gl){
-  const timer=gl?.getExtension?.('EXT_disjoint_timer_query_webgl2');
-  if(!timer)return null;
+  let timer;
+  try{timer=gl?.getExtension?.('EXT_disjoint_timer_query_webgl2')}catch{return null}
+  if(!timer||typeof gl.createQuery!=='function')return null;
   let budget=0, stable=0, bad=0, quick=0, next=0, cooldown=0;
   let pending=null, issued=0, active=false, measuring=false, disabled=false;
-  function reset(){
-    if(measuring){gl.endQuery(timer.TIME_ELAPSED_EXT);measuring=false}
-    if(pending){gl.deleteQuery(pending);pending=null}
+  function clear(){
+    if(pending){
+      try{gl.deleteQuery(pending)}catch{disabled=true}
+      pending=null;
+    }
     budget=stable=bad=quick=next=0;active=false;
   }
+  // Called from the main draw's finally block; a lost timer must not
+  // turn a recoverable graphics interruption into a scene failure.
   function end(){
-    if(measuring){gl.endQuery(timer.TIME_ELAPSED_EXT);measuring=false}
+    if(!measuring)return;
+    measuring=false;
+    try{gl.endQuery(timer.TIME_ELAPSED_EXT)}
+    catch{disabled=true;clear()}
   }
+  function reset(){end();clear()}
   function begin(now,elapsed,eligible){
     if(disabled)return false;
     if(!eligible || !Number.isFinite(elapsed) || elapsed<3 || elapsed>100){
@@ -114,8 +123,8 @@ export function createEdgeBudget(gl){
         reset();return false;
       }
       if(pending && gl.getQueryParameter(pending,gl.QUERY_RESULT_AVAILABLE)){
-        const ms=gl.getQueryParameter(pending,gl.QUERY_RESULT)/1e6;
         const disjoint=gl.getParameter(timer.GPU_DISJOINT_EXT);
+        const ms=disjoint?0:gl.getQueryParameter(pending,gl.QUERY_RESULT)/1e6;
         gl.deleteQuery(pending);pending=null;
         if(disjoint || !(ms>0) || ms>(active ? .81 : .66)*budget){
           quick=0;

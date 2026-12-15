@@ -115,3 +115,18 @@ test('single-buffer resolve preserves depth and settings, no second effect if AA
  assert.equal(edges.resolve(true),false);assert.equal(renderer.autoClear,true);assert.equal(deleted,3);
  assert.equal(edges.resolve(true),false);assert.equal(draws,4,'failed pass stays off for the session');
 });
+
+test('a denied or interrupted optional timer never blocks mobile startup, draw, or recovery',()=>{
+ const fail=()=>{throw Error('GPU timer unavailable')};
+ assert.equal(createEdgeBudget({getExtension:fail}),null);
+ let count=0;
+ const b=createEdgeBudget({
+  getExtension:()=>({TIME_ELAPSED_EXT:3}),createQuery:()=>({}),beginQuery(){count++},
+  endQuery:fail,deleteQuery:fail
+ });
+ for(let i=1;i<=180;i++){
+  assert.equal(b.begin(i*16,16,true),false);
+  b.end();
+ }
+ assert.equal(count,1);b.reset();
+});

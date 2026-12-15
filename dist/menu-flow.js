@@ -1,10 +1,10 @@
 // The Field Record has two actual restart anchors. A sector station is
 // not a save slot and must never be advertised as one.
 export function retryCopy(sector,state){
- const anchor=!sector&&[null,'Basin relay','Shelter breaker'][state.checkpoint];
+ const anchor=!sector&&Number.isInteger(state.checkpoint)&&[null,'Basin relay','Shelter breaker'][state.checkpoint];
  return anchor
-  ?{action:'RETRY CHECKPOINT',summary:'Checkpoint · '+anchor,detail:'Retry here, or restart from the beginning.'}
-  :{action:'RETRY MISSION',summary:'No checkpoint reached.',detail:'Retry from the mission entrance.'};
+  ?{checkpoint:true,action:'RETRY CHECKPOINT',summary:'Checkpoint · '+anchor,detail:'Retry keeps your time. Restart resets it at the entrance.'}
+  :{checkpoint:false,action:'RETRY MISSION',summary:'No checkpoint reached.',detail:'Retry starts a fresh run at the entrance.'};
 }
 
 // Menu layers all share the same settings controls. Traverse just the
