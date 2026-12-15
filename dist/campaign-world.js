@@ -1,6 +1,7 @@
 // WHITE SILT • The outer works. Layout coordinates are shared with navigation;
 // no centerline bounds, invisible dividers or random obstacles in the streets.
 // Original geometry and signage. Bundled surface resources: assets/terrain/CREDITS.md.
+import { pumpOverhead } from './pump-art.js';
 import { liftArtwork, wheelQuarter } from './cage-art.js';
 import { glassRoof, foliageFinish, relaySector } from './yard-detail.js';
 import { iceFinish, paintYardParts, shelfCrown, yardFinish } from './near-relief.js';
@@ -1042,31 +1043,10 @@ function workshops(T,root,theme,palette,maps){
           bar(0x4f7882,cx,top-.88,z,w,.27,.22);
           bar(0x82efff,cx,top-1.07,z,w,.11,.12,'light');
           bar(0x2e5360,cx,top-.98,z,w,.14,.22);
-          for(let d of [-1,1])bar(0x45687a,cx,top-1.3,z+d*.38,w,.32,.32,'drum',0,Math.PI/2);
         }
       }
       if(wet){
-        // The entrance corridor's cyan pipes drop through a travelling
-        // service saddle. The bypass returns into the main, not thin air.
-        for(const x of [6.8,13.6,-6.8]){
-          for(const d of [-1,1]){
-            const z=6+d*.38;
-            bar(0x8f9793,x,4.91,z,.5,.3,.5,'drum',0,Math.PI/2);
-            for(const u of [-.25,.25])bar(0x845236,x+u,4.91,z,.46,.12,.46,'drum',0,Math.PI/2);
-            const a=6+1.94*d;
-            bar(steel,x,4.54,a,.084,2.49,.085);
-            bar(0x899da1,x,5.48,a,.14,.16,.17);
-            bar(0x738785,x,3.49,a,.21,.38,.16);
-            bar(0xe97824,x,4.21,6+1.52*d,.26,1.29,.26,'drum');
-            bar(0xda7128,x,4.81,6+.95*d,.27,1.22,.27,'drum',0,0,Math.PI/2);
-            for(const y of [3.69,4.74])bar(0xab5c34,x,y,6+1.52*d,.37,.27,.37,'drum');
-          }
-          bar(0xe37825,x,3.62,6,.28,3.12,.28,'drum',0,0,Math.PI/2);
-          bar(0x304c57,x,3.4,6,.37,.145,4.2);
-          bar(0xc2d6d2,x,3.295,6,.26,.066,2.9);
-          bar(0xffce84,x,3.237,6,.17,.063,2.68,'light');
-          for(const d of [-1,1])bar(0x809799,x,3.615,6+.59*d,.36,.151,.36,'drum',0,0,Math.PI/2);
-        }
+        pumpOverhead(part,cells);
       }else{
         // Inset coffers frame the amber work lamps without flattening
         // the deep wood ceiling into a single unbroken dark plane.

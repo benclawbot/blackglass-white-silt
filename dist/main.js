@@ -1141,7 +1141,8 @@ try{
   startup.fail('Graphics paused. Reload this page to restart.');
   $('loadRetry').focus?.();
  }
- installGraphicsRecovery(renderer.domElement,requestAnimationFrame,{
+ const finishRecovery=installGraphicsRecovery(renderer.domElement,requestAnimationFrame,{
+  visible:()=>!document.hidden,
   lost(){
    if(!ready&&startup.suspendContext())return {boot:true};
    const before=ready?captureMenu():null;
@@ -1177,6 +1178,10 @@ try{
    restoreMenu(before);
   },
   failed(){graphicsUnavailable()}
+ });
+ document.addEventListener('visibilitychange',finishRecovery);
+ window.addEventListener('pageshow',event=>{
+  if(event.persisted&&!document.hidden){startup.visibleAgain();finishRecovery()}
  });
  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
  renderer.shadowMap.enabled=!mobile;renderer.shadowMap.type=T.PCFSoftShadowMap;

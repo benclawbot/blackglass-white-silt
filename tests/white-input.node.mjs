@@ -1067,10 +1067,14 @@ test('hidden survey remains open across rotations, a long pause and background g
  let focus=0;a.$('mapClose').focus=()=>focus++;
  a.document.hidden=true;a.document.emit('visibilitychange');a.document.emit('freeze');a.window.emit('pagehide');
  for(let i=0;i<30;i++)a.rotate(...(i%2?[480,320]:[320,480]));
+ const before=renderer.renders;
  canvas.emit('webglcontextlost');canvas.emit('webglcontextrestored');a.suspend(600);a.step();
- assert.equal(a.$('mapClose').hidden,false);
+ assert.equal(renderer.renders,before);assert.equal(a.$('loadRetry').hidden,false);
  const n=focus;
- a.document.hidden=false;a.document.emit('visibilitychange');a.window.emit('pageshow',{persisted:true});
+ a.document.hidden=false;a.document.emit('visibilitychange');a.step();
+ a.window.emit('pageshow',{persisted:true});
+ assert.equal(renderer.renders,before+1);assert.equal(a.$('loadRetry').hidden,true);
+ assert.equal(a.$('mapClose').hidden,false);
  assert.equal(a.get().mode,'pause');assert.equal(focus,n+1);
  assert.equal(a.get().mission,mission);assert.equal(mission.state.elapsed,elapsed);
  assert.equal(a.$('mapOpen')['aria-expanded'],'true');
@@ -1169,4 +1173,21 @@ test('keyboard activation on the focused station button has normal hold, blur, r
  assert.equal(mission.state.phase,1);assert.equal(button.hidden,true);assert.equal(input.keys.has('StationControl'),false);
  assert.equal(a.$('stationMeter').hidden,true);
  button.emit('keyup',{code:'Space'});button.emit('click');a.wait(.1);assert.equal(mission.state.phase,1);
+});
+
+
+test('Returning from the page cache can finish a restored scene without a separate visibility notification',()=>{
+ const a=run({chapter:'lift',touch:true});
+ a.start();a.click('menu');
+ const {mission,renderer}=a.get(),clock=mission.state.elapsed,before=renderer.renders;
+ a.document.hidden=true;
+ renderer.domElement.emit('webglcontextlost');renderer.domElement.emit('webglcontextrestored');
+ a.suspend(120);a.step();
+ assert.equal(renderer.renders,before);
+ a.document.hidden=false;a.window.emit('pageshow',{persisted:true});a.step();
+ assert.equal(renderer.renders,before+1);
+ assert.equal(a.get().mode,'pause');
+ assert.equal(a.get().mission,mission);
+ assert.equal(mission.state.elapsed,clock);
+ assert.equal(a.$('loadRetry').hidden,true);
 });

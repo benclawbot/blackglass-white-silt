@@ -1,23 +1,25 @@
-// Three rebuilds its own GPU objects on raw context restoration. This gate
-// prevents the game from reopening its controls until a new frame succeeds.
-// A loss before the first successful frame intentionally keeps Reload.
-export function installGraphicsRecovery(canvas, raf, {lost,restored,failed}){
- let ticket=0, recovering=false, snapshot=null, queued=false;
+// Three rebuilds its own GPU objects on raw context restoration. Wait for a
+// successful visible frame before reopening the game; some WebViews still
+// deliver callbacks while hidden. A fatal cold startup keeps Reload.
+export function installGraphicsRecovery(canvas, raf, {lost,restored,failed,visible=()=>true}){
+ let ticket=0, recovering=false, snapshot=null, queued=false, pending=false;
  canvas.addEventListener('webglcontextlost',event=>{
   event.preventDefault();
-  ticket++;queued=false;
+  ticket++;queued=pending=false;
   if(!recovering){
    recovering=true;
    snapshot=lost()??null;
   }
  });
- canvas.addEventListener('webglcontextrestored',()=>{
-  if(!recovering||queued||snapshot===null)return;
+ function schedule(){
+  if(!pending||queued||!visible())return;
   queued=true;
   const revision=ticket;
   raf(ts=>{
    if(revision!==ticket)return;
    queued=false;
+   if(!visible())return;
+   pending=false;
    try{
     restored(snapshot,ts);
     if(revision!==ticket)return;
@@ -27,5 +29,11 @@ export function installGraphicsRecovery(canvas, raf, {lost,restored,failed}){
     if(revision===ticket)failed(error);
    }
   });
+ }
+ canvas.addEventListener('webglcontextrestored',()=>{
+  if(!recovering||snapshot===null)return;
+  pending=true;
+  schedule();
  });
+ return schedule;
 }
