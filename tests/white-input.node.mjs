@@ -565,7 +565,9 @@ test('sound preference survives a page change; blocked storage is nonfatal and r
  assert.match(a.$('cameraNotice').textContent,/Reduced motion/);
  const blocked=run({chapter:'relay',storage:{getItem(){throw Error('off')},setItem(){throw Error('off')}}});
  blocked.click('mute');assert.equal(blocked.$('mute').textContent,'SOUND OFF');
- assert.equal(blocked.$('saveNotice').hidden,false);
+ assert.equal(blocked.$('optionsBody').hidden,true);
+ assert.equal(blocked.$('audioNotice').hidden,false);
+ assert.match(blocked.$('audioNotice').textContent,/not saved/i);
 });
 test('chapter preview tracks selection, marks only real completed sectors, and warns before abandoning a paused run',()=>{
  const app=run({chapter:'relay',storage:{getItem:k=>k.endsWith('completed:1')?'["kilns","bad","kilns"]':null}});

@@ -52,27 +52,66 @@ let pendingBrief=null;
 const recordKey='blackglass:white-silt:times:1';
 const best=Object.create(null),runLog=createRouteLog(chapter);
 const recordId=chapter?.id||'field';
-let sessionOnly=false;
+// A sector change reloads the document. Page memory alone isn't a session.
+// Keep the two persistence outcomes independent: one key can fail and the other succeed.
+const tabOnly=new Set(),pageOnly=new Set();
+function readProgress(key,merge){
+ for(const store of ['localStorage','sessionStorage']){
+  try{
+   const raw=window[store].getItem(key);
+   if(raw===null)continue;
+   const contributed=merge(JSON.parse(raw));
+   if(store==='sessionStorage'&&contributed)tabOnly.add(key);
+  }catch{} // Treat a denied store or malformed entry independently.
+ }
+}
 function restoreRecords(){
- try{
-  const read=JSON.parse(window.localStorage.getItem(recordKey));
+ readProgress(recordKey,read=>{
+  let changed=false;
   for(const id of ['field',...CAMPAIGN_LEVELS.map(level=>level.id)]){
    const time=read?.[id];
-   if(Number.isSafeInteger(time)&&time>0&&time<864000&&(!best[id]||time<best[id]))best[id]=time;
+   if(Number.isSafeInteger(time)&&time>0&&time<864000&&(!best[id]||time<best[id])){
+    best[id]=time;changed=true;
+   }
   }
- }catch{}
+  return changed;
+ });
 }
 restoreRecords();
 function restoreCompleted(){
- try{
-  const ids=JSON.parse(window.localStorage.getItem(completedKey));
+ readProgress(completedKey,ids=>{
+  const previous=completed.size;
   if(Array.isArray(ids))for(const level of CAMPAIGN_LEVELS)if(ids.includes(level.id))completed.add(level.id);
- }catch{}
+  return completed.size!==previous;
+ });
 }
 restoreCompleted();
+function saveProgress(key,value){
+ const encoded=JSON.stringify(value);
+ for(const store of ['localStorage','sessionStorage']){
+  try{
+   const target=window[store];
+   target.setItem(key,encoded);
+   if(target.getItem(key)!==encoded)continue;
+  }catch{continue}
+  pageOnly.delete(key);
+  if(store==='sessionStorage')tabOnly.add(key);
+  else{
+   tabOnly.delete(key);
+   try{window.sessionStorage.removeItem(key)}catch{}
+  }
+  return;
+ }
+ pageOnly.add(key);
+}
+function progressNotice(){
+ if(pageOnly.size)return 'Unsaved progress will be lost when you leave this page.';
+ if(tabOnly.size)return 'Progress saved for this tab only.';
+ return '';
+}
 function remember(key,value){
  try{window.localStorage.setItem(key,JSON.stringify(value));return true}
- catch{$('saveNotice').hidden=false;return false}
+ catch{if(key!==audioKey)$('saveNotice').hidden=false;return false}
 }
 function markSectors(){
  for(const {row,level,index} of sectorOptions){
@@ -100,7 +139,8 @@ function previewChapter(){
  const badge=entry?[completed.has(entry.id)&&'Cleared']:[];
  const record=best[entry?.id||'field'];
  if(record)badge.push('Best '+routeClock(record));
- if(sessionOnly)badge.push('This session only');
+ if(pageOnly.size)badge.push('Unsaved · this page only');
+ else if(tabOnly.size)badge.push('This tab only');
  text('edition',(entry?'SECTOR '+info.number+' / '+CAMPAIGN_LEVELS.length:'FIELD RECORD')+' · V33');
  const named=different||!!entry;
  const [firstLine,...rest]=named?info.name.toUpperCase().split(' '):['WHITE','SILT'];
@@ -178,6 +218,7 @@ function returnToCurrent(){
 }
 function openChapter(id){
  if(document.hidden||!window.location?.href)return;
+ if(pageOnly.size&&!window.confirm(progressNotice()+' Switch sectors anyway?'))return;
  const page=new URL(window.location.href);
  if(CAMPAIGN_LEVELS.some(level=>level.id===id))page.searchParams.set('chapter',id);
  else page.searchParams.delete('chapter');
@@ -317,12 +358,15 @@ let prop;
 const fxLight=new T.PointLight(0xffad6c,0,7);scene.add(fxLight);
 let savedMute=false;
 try{savedMute=window.localStorage.getItem(audioKey)==='true'}catch{}
-let blockedSound=false;
+let blockedSound=false,muteUnsaved=false;
 function reportSound(status){
  if(status==='blocked')blockedSound=true;
  if(status==='muted'||status==='ready')blockedSound=false;
- $('audioNotice').hidden=!blockedSound;
- text('audioNotice',blockedSound?'Audio unavailable. Resume to retry, or play muted.':'');
+ const notices=[];
+ if(muteUnsaved)notices.push('Sound setting not saved. It may reset on reload.');
+ if(blockedSound)notices.push('Audio unavailable. Resume to retry, or play muted.');
+ $('audioNotice').hidden=!notices.length;
+ text('audioNotice',notices.join(' '));
 }
 const soundscape = createSoundscape({muted:savedMute,onStatus:reportSound,sector:chapter?.theme,open:(x,z)=>sceneWorld?.open?.(x,z)??true});
 function syncSound(){
@@ -553,7 +597,7 @@ function showRoute(c,win){
  const improved=win&&(!previous||seconds<previous);
  if(improved){
   best[recordId]=seconds;
-  if(!remember(recordKey,best))sessionOnly=true;
+  saveProgress(recordKey,best);
  }
  text('routeTitle',win?'ROUTE COMPLETE':'FIELD LOG');
  text('surveyName',currentBrief.number+' / '+currentBrief.name);
@@ -565,7 +609,7 @@ function showRoute(c,win){
   hint='';
   if(c.bonus&&chapter?.id==='beacon')hint='Dawn ending · Three beacons lit.';
   if(c.bonus&&chapter?.id==='lift')hint='Fast winch used.';
-  if(sessionOnly)hint='Progress saved for this session only.';
+  hint=progressNotice()||hint;
  }
  text('routeHint',hint);
  runLog.draw($('routeMap'),stops,player,sceneWorld.open);
@@ -585,7 +629,7 @@ function slate(next){
   restoreRecords();restoreCompleted();
   if(chapter&&!completed.has(chapter.id)){
    completed.add(chapter.id);
-   if(!remember(completedKey,[...completed]))sessionOnly=true;
+   saveProgress(completedKey,[...completed]);
   }
   markSectors();
  }
@@ -1100,7 +1144,7 @@ $('menu').addEventListener('pointerdown',event=>{
 $('menu').addEventListener('click',pauseGame);
 $('mute').addEventListener('click',()=>{
  soundscape.setMuted(!soundscape.muted);
- remember(audioKey,soundscape.muted);syncSound();
+ muteUnsaved=!remember(audioKey,soundscape.muted);syncSound();
 });
 $('retry').addEventListener('click',event=>mode==='pause'?resume(event):begin(mode!=='win',event));$('reset').addEventListener('click',event=>begin(false,event));
 const startup=createSceneLoad(T,$,requestAnimationFrame,()=>!document.hidden);
